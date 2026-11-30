@@ -1,11 +1,14 @@
 name: Release
 
 # Tags are <MAJOR>.0.<MINOR>, after the LibStub version in LibSimpleHTMLMarkdown.lua: "LibSimpleHTMLMarkdown-1.0"
-# with MARKDOWN10_MINOR = 1 is tag 1.0.1. The TOC's "## Version:" must carry the same value. Every tag runs this
-# workflow, so a tag in any other shape fails the check instead of being skipped.
+# with MARKDOWN10_MINOR = 1 is tag 1.0.1. A letter after it (1.0.5a) repackages that release, such as for a TOC
+# update: the release must already be tagged, and LibSimpleHTMLMarkdown.lua must be unchanged since, because a
+# copy with the same LibStub minor never replaces one that's loaded. The TOC's "## Version:" must carry the tag.
+# Every tag runs this workflow, so a tag in any other shape fails the check instead of being skipped.
 # The tests must pass, and Demo.lua and Showcase.lua must be commented out in LibSimpleHTMLMarkdown.xml.
 # The packager then creates the GitHub release, attaches its zip, and uploads to CurseForge and Wago using the
-# X-Curse-Project-ID and X-Wago-ID lines in the TOC. Its changelog is the tag's section of CHANGELOG.md.
+# X-Curse-Project-ID and X-Wago-ID lines in the TOC. Its changelog is the tag's section of CHANGELOG.md, under a
+# heading of any level ("## 1.0.5", or "### 1.0.5a" inside it).
 
 on:
   push:
@@ -35,9 +38,12 @@ jobs:
           if [ -z "$MAJOR" ] || [ -z "$MINOR" ]; then echo "Could not read MARKDOWN10 and MARKDOWN10_MINOR from $LUA"; exit 1; fi
           LIB_VERSION="$MAJOR.0.$MINOR"
           TOC_VERSION="$(tr -d '\r' < "$TOC" | sed -n 's/^\xEF\xBB\xBF//; s/^## Version:[[:space:]]*//p' | head -n 1 | sed 's/[[:space:]]*$//')"
+          # The release the tag is, and the letter of a repackage of it
+          BASE="" SUFFIX=""
+          if [[ "$TAG" =~ ^([0-9]+\.0\.[0-9]+)([a-z]?)$ ]]; then BASE="${BASH_REMATCH[1]}"; SUFFIX="${BASH_REMATCH[2]}"; fi
           status=0
-          if [ "$TAG" != "$LIB_VERSION" ]; then
-            echo "Tag $TAG does not match $LUA (LibSimpleHTMLMarkdown-$MAJOR.0 minor $MINOR is $LIB_VERSION)."
+          if [ "$BASE" != "$LIB_VERSION" ]; then
+            echo "Tag $TAG does not match $LUA (LibSimpleHTMLMarkdown-$MAJOR.0 minor $MINOR is $LIB_VERSION, or $LIB_VERSION plus a letter to repackage it)."
             status=1
           fi
           if [ "$TAG" != "$TOC_VERSION" ]; then
@@ -47,6 +53,18 @@ jobs:
           if [ $status -ne 0 ]; then
             echo "Set MARKDOWN10_MINOR and the TOC version to the release, commit, and tag that commit."
             exit 1
+          fi
+          if [ -n "$SUFFIX" ]; then
+            if ! git rev-parse -q --verify "refs/tags/$BASE" > /dev/null; then
+              echo "Tag $TAG repackages $BASE, which isn't tagged. Release $BASE first."
+              exit 1
+            fi
+            if ! git diff --quiet "refs/tags/$BASE" HEAD -- "$LUA"; then
+              echo "$LUA changed since $BASE. Copies with the same LibStub minor never replace each other, so players"
+              echo "who have $BASE loaded wouldn't get the change: raise MARKDOWN10_MINOR and release that instead."
+              exit 1
+            fi
+            echo "$TAG repackages $BASE, with $LUA unchanged since"
           fi
           echo "$LUA and $TOC are both $TAG"
 
@@ -67,10 +85,11 @@ jobs:
       - name: Cut CHANGELOG.md down to the tag's section
         shell: bash
         run: |
-          # The "## <tag>" section, up to the next "## " heading. Blank lines are only printed ahead of content,
-          # so the section's trailing blanks drop.
+          # The tag's section, under a heading of any level ("## 1.0.5", "### 1.0.5a"), up to the next heading of
+          # the same level or higher. Blank lines are only printed ahead of content, so the section's trailing
+          # blanks drop.
           SECTION="$(tr -d '\r' < CHANGELOG.md | awk -v tag="$GITHUB_REF_NAME" '
-            /^## / { if (found) exit; found = ($2 == tag) }
+            /^#+ / { level = length($1); if (found) { if (level <= found) exit } else if ($2 == tag) found = level }
             found { if ($0 ~ /^[[:space:]]*$/) { blank++ } else { for (; blank > 0; blank--) print ""; print } }')"
           if [ -z "$SECTION" ]; then echo "CHANGELOG.md has no \"## $GITHUB_REF_NAME\" section"; exit 1; fi
           echo "$SECTION" > CHANGELOG.md

@@ -1,7 +1,8 @@
 # Changelog
 
 Releases are numbered `<major>.0.<minor>` after the LibStub version they register, so 1.0.1 is
-`LibSimpleHTMLMarkdown-1.0` minor 1. Each release's upload changelog is its own section below.
+`LibSimpleHTMLMarkdown-1.0` minor 1. A letter after the number, as in 1.0.5a, repackages that release with
+the same library code, such as for a TOC update. Each release's upload changelog is its own section below.
 
 ## 1.0.5
 
