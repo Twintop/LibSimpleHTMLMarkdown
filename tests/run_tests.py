@@ -323,6 +323,22 @@ ASSERTIONS = [
      ["Use |cff66bbbba||b|r and |cff66bbbb||cffff0000red||r|r here, a || b || c"], ["||||"]),
     ("> ```\n> a | b\n> ```\n\n> [!TIP]\n> a | `b|c`", ["a || b", "a || |cff66bbbbb||c|r"], ["||||"]),
     ("> - one | two\n> - |cffff0000red|r", ["one || two", "|cffff0000red|r"], ["||||", "||cff"]),
+    # nothing in a quote is read before its blocks are: a backslash in code stays, as outside one
+    ("> `a\\*b` \\*c\\* |4x\\*y;", ["|cff66bbbba\\*b|r *c* |4x\\*y;"], []),
+    # a UI escape sequence in a table cell doesn't end the cell; a |r or |n that isn't one does
+    ("| |cffff0000red|r | x |\n|---|---|\n| |TInterface/X:0|t a | |Hitem:1|h[|cff00ff00i|r]|h |\n|r|n|\n| |cnIQ4:e|r | |Kq1|k |",
+     ["|cff00dddd|cffff0000red|r|r  |cff808080|||r  |cff00ddddx|r", "|TInterface/X:0|t a  |cff808080|||r  |Hitem:1|h[|cff00ff00i|r]|h",
+      "r  |cff808080|||r  n", "|cnIQ4:e|r  |cff808080|||r  |Kq1|k"], []),
+    # an image in a quote: the text on each side of it is a quote, with its own color and bar
+    ("> a ![](Interface/x) b", ["<p>|cffc0c0c0" + QBAR + "a|r</p><br /><img src=\"Interface/x\" /><p>|cffc0c0c0" + QBAR + "b|r</p>"], []),
+    ("> ![](Interface/x)", ['<img src="Interface/x" />'], ["|cffc0c0c0", "|r"]),
+    ("> a\n> > b <img src=\"y\"/> c", ["b|r|r</p><br /><img src=\"y\"/><p>|cffc0c0c0" + QBAR + "|cffa8a8a8" + QBAR + "c|r|r</p>"], []),
+    # an uppercase tag is a tag: nothing in it is emphasis
+    ('<A HREF="a" TITLE="*t*">x</A> y*', ['<A HREF="a" TITLE="*t*">x</A> y*'], []),
+    # a tag that never ends is text, and so is what follows it
+    ("<a \n\\*b\\* https://a.example <i>*c*</i>", ['&lt;a \n*b* <a href="https://a.example">https://a.example</a> <i>|cff00dd00c|r</i>'], []),
+    # a link definition with no name defines nothing
+    ("[]: x\n\ntext", ["<p>[]: x</p>", "<p>text</p>"], []),
     # the |h that starts a hash doesn't end a |H
     ("|H|`a` |Hfoo |`b`", ["<p>||H|||cff66bbbba|r ||Hfoo |||cff66bbbbb|r</p>"], []),
     # a url is as it was typed, with one | where there was one; the text shown has || for it
@@ -446,6 +462,16 @@ def check_speed(lua, failures):
         "* then * and _": lambda n: "*a " * n + "*a_ b* " * n,
         "raw tags": lambda n: "a <b>x y</b> " * n,
         "closers in raw tags": lambda n: "*a <b>x* y</b> " * n,
+        # blocks and tags: slow if each one is searched for from the start of the text, or the
+        # text is put together again after each
+        "tags with no end": lambda n: "<a " * n,
+        "comments with no end": lambda n: "<!-- a " * n,
+        "bare urls": lambda n: "https://a.example/x " * n,
+        "html blocks": lambda n: "<div>\nx\n</div>\n\n" * n,
+        "fenced code": lambda n: "```\ncode\n```\n\n" * n,
+        "quotes": lambda n: "> q\n\n" * n,
+        "lists": lambda n: "- a\n- b\n\ntext\n\n" * n,
+        "code spans": lambda n: "`a` " * n,
         # each of these is slow if the search for a sequence's end starts over at every |
         "textures with no end": lambda n: "|T a " * n,
         "links with no end": lambda n: "|Ha |`b` " * n,

@@ -36,6 +36,18 @@ Text in the AddOn news pages the tests render is shown exactly as before; these 
   they are, not read as markup.
 - Text with many unmatched `*` or `_`, or many raw HTML tags, renders much faster.
 
+Also fixed, from a review of this release:
+
+- A quote's text is read as it is outside a quote: a backslash in a code span in a quote is shown.
+- A color code, texture, or other UI escape sequence in a table cell no longer ends the cell.
+- Text after an image in a quote keeps the quote's color and bar.
+- An uppercase raw HTML tag, such as `<A HREF="...">`, is a tag: a `*` in its attributes is left alone.
+- A `<` that starts a tag with no `>` no longer takes the text up to a later `>` with it.
+- `[]: x` raised an error, which showed the document as plain text.
+- Long documents render in time that grows with their length, not its square: many HTML blocks, fenced
+  code blocks, quotes, lists, bare URLs, or tags and comments that never end. 4,000 unclosed `<a ` took
+  42 seconds and now take 0.05.
+
 The tests include every example of the spec's emphasis section.
 
 ## 1.0.5

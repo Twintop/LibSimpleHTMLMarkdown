@@ -162,7 +162,8 @@ empty box or a check mark in place of the marker.
 
 `SimpleHTML` can't lay out columns, so a table is shown one row per line, with the cells
 between dim `|` separators and the header row in its own color. A table is centered or
-right-aligned when every one of its columns is. Use `\|` for a pipe inside a cell.
+right-aligned when every one of its columns is. Use `\|` for a pipe inside a cell. A color code, a
+texture, or another UI escape sequence with an end can be in a cell as it is.
 
 ```
 > A blockquote.
