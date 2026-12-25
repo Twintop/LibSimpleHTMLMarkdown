@@ -4,6 +4,52 @@ Releases are numbered `<major>.0.<minor>` after the LibStub version they registe
 `LibSimpleHTMLMarkdown-1.0` minor 1. A letter after the number, as in 1.0.5a, repackages that release with
 the same library code, such as for a TOC update. Each release's upload changelog is its own section below.
 
+## 1.0.6
+
+Emphasis follows [CommonMark's rules](https://spec.commonmark.org/0.31.2/#emphasis-and-strong-emphasis).
+Text in the AddOn news pages the tests render is shown exactly as before; these are the cases that change:
+
+- A closing `**` or `*` can't follow a space: `**foo bar **` is shown as typed (it was emphasized, with
+  stray `*`s).
+- A `*` or `_` with no partner stays outside the emphasis: `**foo*` is a `*` and an emphasized "foo".
+- Emphasis nests in any combination: `*(*foo*)*`, and `***strong** in em*` (strong and em were swapped).
+- An em right around a strong is shown in the `strong_em` color however it's typed: `**_both_**`,
+  `_**both**_`, and `*__both__*`, as well as `***both***`.
+- Emphasis can't start outside a link's text and end inside it: `*[a*](url)`.
+- A closing `**` after punctuation needs a space or punctuation after it, and an opening `**` before
+  punctuation needs one before it: `**Note:**text` and `Stat**(new)**` are shown as typed (they were
+  strong). `**Note:** text` and `Stat **(new)**` are strong as before.
+- `_` works next to a link, a code span, a footnote reference, or a shortcode: `_see_[this](url)` is
+  emphasized. Each of those counts as the punctuation it's typed with, so a `*` between a letter and one
+  of them, as in ``a*`b`*``, is shown as typed.
+- Unicode spaces, punctuation, and symbols (Unicode 15), such as a no-break space, an em dash, or an emoji,
+  count as spaces and punctuation around `*` and `_`.
+- A `*` or `_` in the data of a UI escape sequence, such as a texture path in `|T...|t` or an atlas name in
+  `|A...|a`, is literal. `|A:_name_:0:0|a` was broken by emphasis.
+- A `|` that doesn't start a UI escape sequence the game knows is shown as a `|`, as is `\|`. It used to
+  reach the game as typed, where it could join what followed it into a broken sequence: the `|` in
+  `|*em*` swallowed the emphasis color. Colors, textures, atlases, links, and the other sequences are
+  passed on as before (see "UI escape sequences" in the README). A `|` in a URL is left as typed.
+- Nothing inside a UI escape sequence is read as Markdown, including the text between `|4` and its `;`.
+  Around `*` and `_`, a color code or `|r` counts as not being there.
+- `em`, `strong`, `del`, `mark`, `sup`, and `sub` strings that contain Markdown characters are shown as
+  they are, not read as markup.
+- Text with many unmatched `*` or `_`, or many raw HTML tags, renders much faster.
+
+Also fixed, from a review of this release:
+
+- A quote's text is read as it is outside a quote: a backslash in a code span in a quote is shown.
+- A color code, texture, or other UI escape sequence in a table cell no longer ends the cell.
+- Text after an image in a quote keeps the quote's color and bar.
+- An uppercase raw HTML tag, such as `<A HREF="...">`, is a tag: a `*` in its attributes is left alone.
+- A `<` that starts a tag with no `>` no longer takes the text up to a later `>` with it.
+- `[]: x` raised an error, which showed the document as plain text.
+- Long documents render in time that grows with their length, not its square: many HTML blocks, fenced
+  code blocks, quotes, lists, bare URLs, or tags and comments that never end. 4,000 unclosed `<a ` took
+  42 seconds and now take 0.05.
+
+The tests include every example of the spec's emphasis section.
+
 ## 1.0.5
 
 - The `hard_breaks` setting, for text typed as in chat, such as notes: every line break in a paragraph is

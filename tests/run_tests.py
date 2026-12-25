@@ -12,7 +12,8 @@ The documents are the Showcase.lua cases, the Demo.lua text, tests/probes.py, an
   * a block (p, h1-h3, img, hr) inside a p or heading, which SimpleHTML can't lay out;
   * a tag SimpleHTML doesn't know that the source didn't contain (SimpleHTML hides those).
 Each output is also compared with its golden file in tests/golden/, so any change to the rendering
-shows up as a diff to review. ASSERTIONS and the state checks below pin down specific behavior.
+shows up as a diff to review. ASSERTIONS and the state checks below pin down specific behavior, and
+tests/spec_emphasis.py holds the CommonMark spec's emphasis examples.
 """
 import os
 import re
@@ -29,6 +30,7 @@ ROOT = os.path.dirname(TESTS)
 GOLDEN = os.path.join(TESTS, "golden")
 sys.path.insert(0, TESTS)
 from probes import PROBES  # noqa: E402
+from spec_emphasis import EXAMPLES as SPEC_EMPHASIS  # noqa: E402
 
 KNOWN_TAGS = {"html", "body", "h1", "h2", "h3", "p", "br", "img", "a", "hr"}
 
@@ -250,7 +252,245 @@ ASSERTIONS = [
     # ***both*** has a color of its own
     ("***both*** ___too___", ["|cff80ffd0both|r |cff80ffd0too|r"], ["|cff00dddd"]),
     ("**strong *em* inside**", ["|cff00ddddstrong |cff00dd00em|r inside|r"], []),
+    # an em right around a strong (or the reverse) is "both" however it's typed, but not around more
+    ("**_a_** _**b**_ *__c__* __*d*__", ["|cff80ffd0a|r |cff80ffd0b|r |cff80ffd0c|r |cff80ffd0d|r"], ["|cff00dd"]),
+    ("***a** b*", ["|cff00dd00|cff00dddda|r b|r"], ["|cff80ffd0"]),
+    # emphasis follows CommonMark's rules: a closing run can't follow a space, an unmatched * stays
+    # outside, and emphasis nests
+    ("**foo bar **", ["<p>**foo bar **</p>"], []),
+    ("**foo*", ["<p>*|cff00dd00foo|r</p>"], []),
+    ("*(*foo*)*", ["|cff00dd00(|cff00dd00foo|r)|r"], []),
+    ("5*3*2 _foo_bar_ __a__b", ["5|cff00dd003|r2 |cff00dd00foo_bar|r __a__b"], []),
+    # next to a * or _, a code span, a link, a footnote reference, or a shortcode counts as the
+    # punctuation it starts and ends with in the source
+    ("**Important!**[^1]\n\n[^1]: n", ["<p>|cff00ddddImportant!|r|cff00dddd[1]|r</p>"], []),
+    ("*(see above)*[link](u) **Q:**<https://a.example>",
+     ['|cff00dd00(see above)|r<a href="u">link</a> |cff00ddddQ:|r<a href="https://a.example">'], []),
+    ("**Fixed:**`foo` and `code`**(bold)**", ["|cff00ddddFixed:|r|cff66bbbbfoo|r and |cff66bbbbcode|r|cff00dddd(bold)|r"], []),
+    ("**Done!**:check: and :check:**(done)**", ["|cff00ddddDone!|r|TInterface", "Ready:0|t|cff00dddd(done)|r"], []),
+    ("_see_[link](u) and `code`_em_", ['|cff00dd00see|r<a href="u">link</a> and |cff66bbbbcode|r|cff00dd00em|r'], []),
+    ("*`c`* **[l](u)** _:check:_ __![](atlas:x)__",
+     ["|cff00dd00|cff66bbbbc|r|r", '|cff00dddd<a href="u">l</a>|r', "|cff00dd00|TInterface\\RaidFrame\\ReadyCheck-Ready:0|t|r",
+      "|cff00dddd|A:x:0:0|a|r"], []),
+    # so, as in CommonMark, a run between a letter and one of them doesn't open or close
+    ("a*`b`* x*[l](u)*", ['<p>a*|cff66bbbbb|r* x*<a href="u">l</a>*</p>'], []),
+    # a bare url counts as its own first and last characters
+    ("**x**https://a.example/ **(x)**https://a.example",
+     ['|cff00ddddx|r<a href="https://a.example/">', '**(x)**<a href="https://a.example">'], []),
+    # an escaped character counts as punctuation, and is never a delimiter itself
+    ("\\*not em\\* *a\\** a\\*_b_", ["*not em* |cff00dd00a*|r a*|cff00dd00b|r"], []),
+    # emphasis doesn't cross into or out of a link's text
+    ("*a [b*](u)", ['<p>*a <a href="u">b*</a></p>'], []),
+    ("[*c](u)*", ['<p><a href="u">*c</a>*</p>'], []),
+    ("[snake_case and *em*](u) [r_1][]\n\n[r_1]: u", ['<a href="u">snake_case and |cff00dd00em|r</a>', '<a href="u">r_1</a>'], []),
+    # Unicode spaces and punctuation count as such; other characters are letters
+    ("*\u00a0a\u00a0* \u2014*b*\u2014 a\u2014*b* \u00e9_e_ _\u00e9_", ["*\u00a0a\u00a0* \u2014|cff00dd00b|r\u2014 a\u2014|cff00dd00b|r \u00e9_e_ |cff00dd00\u00e9|r"], []),
+    # emphasis around and inside the other inline markers
+    ("*~~a~~* ~~*b*~~ ==**c**== **x^2^**", ["|cff00dd00|cff808080a|r|r |cff808080|cff00dd00b|r|r |cffffff66|cff00ddddc|r|r |cff00ddddx\u00b2|r"], []),
+    # emphasis inside ^ ^ and ~ ~ keeps the glyphs
+    ("x^**2**^ H~*2*~O **x^2^** ^*ab*^", ["x|cff00dddd\u00b2|r H|cff00dd00\u2082|rO |cff00ddddx\u00b2|r |cffb0b0b0|cff00dd00ab|r|r"], []),
+    ("x^2^_em_ H~2~__O__", ["x\u00b2|cff00dd00em|r H\u2082|cff00ddddO|r"], []),
+    ("~~_a_~~ ==__b__== *~~c~~*d", ["|cff808080|cff00dd00a|r|r |cffffff66|cff00ddddb|r|r *|cff808080c|r*d"], []),
+    # emphasis doesn't start inside a raw html element and end outside it, or the reverse
+    ('<a href="u">*t</a>* x', ['<p><a href="u">*t</a>* x</p>'], []),
+    ("*a <b>x* y</b> *z*", ["<p>*a <b>x* y</b> |cff00dd00z|r</p>"], []),
+    ("*a <b>x</b><br/> c* <b>*y*</b>", ["|cff00dd00a <b>x</b><br/> c|r <b>|cff00dd00y|r</b>"], []),
+    # a link's text is between the punctuation [ and ]
+    ("[**.*](u)b [*a*](u) [__b__][r]\n\n[r]: u",
+     ['<a href="u">**.*</a>b <a href="u">|cff00dd00a|r</a> <a href="u">|cff00ddddb|r</a>'], []),
+    # every Unicode punctuation mark and symbol counts as punctuation, including emoji
+    ("\u2122_foo_ a*\U0001F600* \u3002*b*\u3002 \u2116__c__", ["\u2122|cff00dd00foo|r a*\U0001F600* \u3002|cff00dd00b|r\u3002 \u2116|cff00ddddc|r"], []),
+    # a | that doesn't start a UI escape sequence is shown as one, so it can't join what follows it
+    ("|`code` |*em* a | b \\| c |x", ["<p>|||cff66bbbbcode|r |||cff00dd00em|r a || b || c ||x</p>"], []),
+    ("|T no end\n|t |a |k |w |H |K |8 |cff00 |cn:", ["<p>||T no end\n||t ||a ||k ||w ||H ||K ||8 ||cff00 ||cn:</p>"], []),
+    # the sequences the game knows, and ||, are passed on
+    ("|cffff8000o|r |CFFFF8000o|R |cnGREEN_FONT_COLOR:g|r |TInterface/X:0|t |A:x:0:0|a |Hitem:1|h[x]|h |Kq1|k |Wa b|w a|nb |4x:y; ||",
+     ["<p>|cffff8000o|r |CFFFF8000o|R |cnGREEN_FONT_COLOR:g|r |TInterface/X:0|t |A:x:0:0|a |Hitem:1|h[x]|h |Kq1|k |Wa b|w a|nb |4x:y; ||</p>"], []),
+    # every form on https://warcraft.wiki.gg/wiki/UI_escape_sequences and /wiki/Hyperlinks
+    ("|cnIQ4:epic|r a|1b;c; |2 d |3-1(e) 2 |4f:g:h; |5 i |5^ j^ |6 K 3 |7l:x:m; |Hunit:1|hYoung Wolf|h |Hplayer:K-A:8:PARTY:|h[|cfffefefeK|r]|h",
+     ["<p>|cnIQ4:epic|r a|1b;c; |2 d |3-1(e) 2 |4f:g:h; |5 i |5^ j^ |6 K 3 |7l:x:m; |Hunit:1|hYoung Wolf|h |Hplayer:K-A:8:PARTY:|h[|cfffefefeK|r]|h</p>"], []),
+    # nothing in a UI escape sequence is Markdown; the text a link shows, and what's after ||, is
+    ("|Hurl:https://a.example/:x:|h[*t*]|h |TInterface/~a~/^b^:0|t", ["<p>|Hurl:https://a.example/:x:|h[|cff00dd00t|r]|h |TInterface/~a~/^b^:0|t</p>"], []),
+    ("|cffff0000_red_|r", ["|cffff0000|cff00dd00red|r|r"], []),
+    # a color code has no width: emphasis around it is decided by the characters on its other side
+    ("text**|cffff0000red|r** **|cffff0000red|r**text a**|r |cffff0000b**",
+     ["text|cff00dddd|cffff0000red|r|r |cff00dddd|cffff0000red|r|rtext a**|r |cffff0000b**"], []),
+    # |n is a line break, so whitespace
+    ("a*|nb*", ["<p>a*|nb*</p>"], []),
+    # a quote's | are read after its blocks are: a table, code, and a color code shown as code
+    ("> | a | b |\n> |---|---|\n> | c | d |", ["|cff00dddda|r  |cff808080|||r  |cff00ddddb|r", "c  |cff808080|||r  d"], ["|| a", "---"]),
+    ("> Use `a|b` and `|cffff0000red|r` here, a | b \\| c",
+     ["Use |cff66bbbba||b|r and |cff66bbbb||cffff0000red||r|r here, a || b || c"], ["||||"]),
+    ("> ```\n> a | b\n> ```\n\n> [!TIP]\n> a | `b|c`", ["a || b", "a || |cff66bbbbb||c|r"], ["||||"]),
+    ("> - one | two\n> - |cffff0000red|r", ["one || two", "|cffff0000red|r"], ["||||", "||cff"]),
+    # nothing in a quote is read before its blocks are: a backslash in code stays, as outside one
+    ("> `a\\*b` \\*c\\* |4x\\*y;", ["|cff66bbbba\\*b|r *c* |4x\\*y;"], []),
+    # a UI escape sequence in a table cell doesn't end the cell; a |r or |n that isn't one does
+    ("| |cffff0000red|r | x |\n|---|---|\n| |TInterface/X:0|t a | |Hitem:1|h[|cff00ff00i|r]|h |\n|r|n|\n| |cnIQ4:e|r | |Kq1|k |",
+     ["|cff00dddd|cffff0000red|r|r  |cff808080|||r  |cff00ddddx|r", "|TInterface/X:0|t a  |cff808080|||r  |Hitem:1|h[|cff00ff00i|r]|h",
+      "r  |cff808080|||r  n", "|cnIQ4:e|r  |cff808080|||r  |Kq1|k"], []),
+    # an image in a quote: the text on each side of it is a quote, with its own color and bar
+    ("> a ![](Interface/x) b", ["<p>|cffc0c0c0" + QBAR + "a|r</p><br /><img src=\"Interface/x\" /><p>|cffc0c0c0" + QBAR + "b|r</p>"], []),
+    ("> ![](Interface/x)", ['<img src="Interface/x" />'], ["|cffc0c0c0", "|r"]),
+    ("> a\n> > b <img src=\"y\"/> c", ["b|r|r</p><br /><img src=\"y\"/><p>|cffc0c0c0" + QBAR + "|cffa8a8a8" + QBAR + "c|r|r</p>"], []),
+    # an uppercase tag is a tag: nothing in it is emphasis
+    ('<A HREF="a" TITLE="*t*">x</A> y*', ['<A HREF="a" TITLE="*t*">x</A> y*'], []),
+    # a tag that never ends is text, and so is what follows it
+    ("<a \n\\*b\\* https://a.example <i>*c*</i>", ['&lt;a \n*b* <a href="https://a.example">https://a.example</a> <i>|cff00dd00c|r</i>'], []),
+    # a link definition with no name defines nothing
+    ("[]: x\n\ntext", ["<p>[]: x</p>", "<p>text</p>"], []),
+    # the |h that starts a hash doesn't end a |H
+    ("|H|`a` |Hfoo |`b`", ["<p>||H|||cff66bbbba|r ||Hfoo |||cff66bbbbb|r</p>"], []),
+    # a url is as it was typed, with one | where there was one; the text shown has || for it
+    ("[a](http://x/?a|b) ![](Interface/a|b) https://a.example/x|y z <https://a.example/?q=a|b>",
+     ['<a href="http://x/?a|b">a</a>', '<img src="Interface/a|b"',
+      '<a href="https://a.example/x|y">https://a.example/x||y</a> z',
+      '<a href="https://a.example/?q=a|b">https://a.example/?q=a||b</a>'], []),
+    ("[a][r]\n\n[r]: http://x/?a|b", ['<a href="http://x/?a|b">a</a>'], []),
+    # < > that isn't a tag is text, with its | shown; a tag's attributes are left alone
+    ('<y | z> *em* <a href="x|y">l</a>', ['&lt;y || z> |cff00dd00em|r <a href="x|y">l</a>'], []),
+    # what a url counts as doesn't depend on how the same url was written earlier
+    ("https://a.example\n\n**Q:**<https://a.example>", ["|cff00ddddQ:|r<a"], []),
+    ("<https://a.example>\n\n**(x)**https://a.example b", ["**(x)**<a"], []),
+    ("|A:_atlas_:0:0|a |TInterface/X/_a_/*b*:0|t |Hitem:1_*2*_3|h[_shown_]|h ||T*x*",
+     ["|A:_atlas_:0:0|a |TInterface/X/_a_/*b*:0|t |Hitem:1_*2*_3|h[|cff00dd00shown|r]|h ||T|cff00dd00x|r"], []),
 ]
+
+
+# Spec examples the library renders differently, for reasons other than emphasis:
+# example number -> (why, the paragraphs it renders instead)
+SPEC_EMPHASIS_DIFFERENCES = {
+    475: ("SimpleHTML's <img> is a block, so it follows the paragraph", '<p>*</p><img src="foo" title="*"/>'),
+    476: ("a tag left open is closed, since SimpleHTML can't parse it otherwise", '<p>**<a href="**"></a></p>'),
+    477: ("a tag left open is closed, since SimpleHTML can't parse it otherwise", '<p>__<a href="__"></a></p>'),
+}
+
+EM, STRONG, STRONG_EM, CODE = "|cff00dd00", "|cff00dddd", "|cff80ffd0", "|cff66bbbb"
+
+
+def spec_colors(html):
+    """A spec example's html as the default config shows it: <em>, <strong> and <code> as colors,
+    and an em right around a strong (or the reverse) as strong_em."""
+    root = {"kind": None, "kids": []}
+    stack = [root]
+    for token in re.split(r"(</?(?:em|strong)>)", html.replace("&quot;", '"')):
+        tag = re.fullmatch(r"<(/?)(em|strong)>", token)
+        if not tag:
+            if token:
+                stack[-1]["kids"].append(token.replace("<code>", CODE).replace("</code>", "|r"))
+        elif tag.group(1):
+            stack.pop()
+        else:
+            stack[-1]["kids"].append({"kind": tag.group(2), "kids": []})
+            stack.append(stack[-1]["kids"][-1])
+
+    def show(node):
+        if isinstance(node, str):
+            return node
+        kids, color = node["kids"], {None: None, "em": EM, "strong": STRONG}[node["kind"]]
+        if color and len(kids) == 1 and not isinstance(kids[0], str) and kids[0]["kind"] != node["kind"]:
+            kids, color = kids[0]["kids"], STRONG_EM
+        inner = "".join(show(kid) for kid in kids)
+        return color + inner + "|r" if color else inner
+
+    return show(root)
+
+
+def check_spec_emphasis(lua, failures):
+    """The spec's emphasis examples render as the spec says, apart from the listed differences."""
+    lib = lua.eval('(LibStub("LibSimpleHTMLMarkdown-1.0"))')
+    render = lua.eval("function(r, s, o) return r:ToHTML(s, o) end")
+    numbers = {number for number, _, _ in SPEC_EMPHASIS}
+    for number in sorted(set(SPEC_EMPHASIS_DIFFERENCES) - numbers):
+        failures.append("spec example %d: listed as a difference, but not an example" % number)
+    for number, md, html in SPEC_EMPHASIS:
+        want = SPEC_EMPHASIS_DIFFERENCES[number][1] if number in SPEC_EMPHASIS_DIFFERENCES else spec_colors(html)
+        got = render(lib, md, None)
+        # the line breaks between blocks aren't part of the comparison
+        body = re.sub(r"\n*(</?p>)\n*", r"\1", got[len("<html><body>"):-len("</body></html>")]).strip()
+        if body != re.sub(r"\n*(</?p>)\n*", r"\1", want):
+            failures.append("spec example %d %r:\n    got  %s\n    want %s" % (number, md, body, want))
+        for p in problems(got, md):
+            failures.append("spec example %d %r: %s" % (number, md, p))
+
+
+def check_unicode(lua, failures):
+    """The Unicode tables are the Zs category, and the P and S categories of the version they name."""
+    import unicodedata
+    lib = lua.eval('(LibStub("LibSimpleHTMLMarkdown-1.0"))')
+
+    def ranges(categories):
+        out = []
+        for cp in range(0x80, 0x110000):
+            if unicodedata.category(chr(cp)).startswith(categories):
+                if out and out[-1] == cp - 1:
+                    out[-1] = cp
+                else:
+                    out += [cp, cp]
+        return out
+
+    for name, table, categories in (("unicode_spaces", lib.unicode_spaces, ("Zs",)),
+                                    ("unicode_punctuation", lib.unicode_punctuation, ("P", "S"))):
+        got = lua_list(table)
+        if len(got) % 2 or any(a > b for a, b in zip(got[::2], got[1::2])) or any(
+                b >= a for b, a in zip(got[1::2], got[2::2])):
+            failures.append("unicode: %s isn't first and last code points in ascending order" % name)
+        elif unicodedata.unidata_version == lib.unicode_version:
+            if got != ranges(categories):
+                failures.append("unicode: %s differs from Unicode %s" % (name, lib.unicode_version))
+        else:
+            # Another version of Python's data: a later one adds characters and seldom changes one's
+            # category, so every character of the table must still be in these categories, and
+            # the table must have nearly all of them.
+            ours = {cp for a, b in zip(got[::2], got[1::2]) for cp in range(a, b + 1)}
+            theirs = {cp for a, b in zip(*[iter(ranges(categories))] * 2) for cp in range(a, b + 1)}
+            if len(ours - theirs) > 20 or len(theirs - ours) > len(theirs) // 10:
+                failures.append("unicode: %s has %d characters Unicode %s doesn't, and lacks %d of its %d" % (
+                    name, len(ours - theirs), unicodedata.unidata_version, len(theirs - ours), len(theirs)))
+
+
+def check_speed(lua, failures):
+    """Rendering time grows with the text, not with its square, for runs that never match."""
+    import time
+    lib = lua.eval('(LibStub("LibSimpleHTMLMarkdown-1.0"))')
+    render = lua.eval("function(r, s, o) return r:ToHTML(s, o) end")
+    shapes = {
+        "openers": lambda n: "*a **b " * n,
+        "closers": lambda n: "a* b** " * n,
+        "inside words": lambda n: "a*b_" * n,
+        "_ then _ and *": lambda n: "_a " * n + "_a* b_ " * n,
+        "* then * and _": lambda n: "*a " * n + "*a_ b* " * n,
+        "raw tags": lambda n: "a <b>x y</b> " * n,
+        "closers in raw tags": lambda n: "*a <b>x* y</b> " * n,
+        # blocks and tags: slow if each one is searched for from the start of the text, or the
+        # text is put together again after each
+        "tags with no end": lambda n: "<a " * n,
+        "comments with no end": lambda n: "<!-- a " * n,
+        "bare urls": lambda n: "https://a.example/x " * n,
+        "html blocks": lambda n: "<div>\nx\n</div>\n\n" * n,
+        "fenced code": lambda n: "```\ncode\n```\n\n" * n,
+        "quotes": lambda n: "> q\n\n" * n,
+        "lists": lambda n: "- a\n- b\n\ntext\n\n" * n,
+        "code spans": lambda n: "`a` " * n,
+        # each of these is slow if the search for a sequence's end starts over at every |
+        "textures with no end": lambda n: "|T a " * n,
+        "links with no end": lambda n: "|Ha |`b` " * n,
+        "color codes around emphasis": lambda n: "|r" * n + "*a* " + "|cffff0000" * n + ("*|r" * n),
+    }
+
+    def seconds(md):
+        best = None
+        for attempt in range(3):
+            start = time.perf_counter()
+            render(lib, md + " %d" % attempt, None)  # a new text each time, so it isn't from the cache
+            best = min(best or 1e9, time.perf_counter() - start)
+        return best
+
+    for name, shape in shapes.items():
+        small, large = seconds(shape(2000)), seconds(shape(8000))
+        # 4 times the text: about 4 times as long if linear, 16 if quadratic
+        if large > 0.5 and large > 10 * small:
+            failures.append("speed: %s: %.2fs for 4 times the text that took %.2fs" % (name, large, small))
 
 
 # hard_breaks: (markdown, strings the output must contain, strings it must not contain)
@@ -535,6 +775,18 @@ def check_state(lua, failures):
     if "|cffff0000" in render(lib, "*a*") or lib.config.em != "|cff00dd00":
         failures.append("state: per-call options changed the shared config")
 
+    # emphasis strings that are other markers' characters aren't read as those markers
+    markers = lua.eval('{ em = "~", ["/em"] = "~", strong = "^", ["/strong"] = "^" }')
+    in_link = render(lib, "[*a* **b**](u) *c*", markers)
+    if '<a href="u">~a~ ^b^</a> ~c~' not in in_link:
+        failures.append("config: em and strong strings in a link's text were read as markup: %r" % in_link)
+    shortcode = lua.eval('{ em = ":check:", ["/em"] = "" }')
+    in_link = render(lib, "[*a*](u)", shortcode)
+    if '<a href="u">:check:a</a>' not in in_link:
+        failures.append("config: an em string in a link's text was read as a shortcode: %r" % in_link)
+    if "<p>~a~ ^b^</p>" not in render(lib, "*a* **b**", markers):
+        failures.append("state: em and strong strings were read as markup: " + render(lib, "*a* **b**", markers))
+
     # a :New() renderer has its own settings and falls back to the library's
     md = lua.eval('(LibStub("LibSimpleHTMLMarkdown-1.0"):New({ strong = "|cff0000ff" }))')
     out = render(md, "*a* **b**")
@@ -600,6 +852,9 @@ def main():
             if s in html:
                 failures.append("assertion %r: output contains %r\n    %s" % (md, s, html))
 
+    check_spec_emphasis(lua, failures)
+    check_unicode(lua, failures)
+    check_speed(lua, failures)
     check_state(lua, failures)
     check_hard_breaks(lua, failures)
     check_upgrade(failures)
@@ -613,7 +868,9 @@ def main():
         print("updated %d golden files" % written)
     for f in failures:
         print("FAIL " + f)
-    print("%d documents, %d assertions: %s" % (len(docs), len(ASSERTIONS), "%d failures" % len(failures) if failures else "all passed"))
+    print("%d documents, %d assertions, %d spec examples (%d rendered differently, see SPEC_EMPHASIS_DIFFERENCES): %s" % (
+        len(docs), len(ASSERTIONS), len(SPEC_EMPHASIS), len(SPEC_EMPHASIS_DIFFERENCES),
+        "%d failures" % len(failures) if failures else "all passed"))
     return 1 if failures else 0
 
 

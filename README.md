@@ -162,7 +162,8 @@ empty box or a check mark in place of the marker.
 
 `SimpleHTML` can't lay out columns, so a table is shown one row per line, with the cells
 between dim `|` separators and the header row in its own color. A table is centered or
-right-aligned when every one of its columns is. Use `\|` for a pipe inside a cell.
+right-aligned when every one of its columns is. Use `\|` for a pipe inside a cell. A color code, a
+texture, or another UI escape sequence with an end can be in a cell as it is.
 
 ```
 > A blockquote.
@@ -319,8 +320,33 @@ __Bold Text__
 ```
 
 `SimpleHTML` has no ability to produce inline bolding or italics, and doesn't recognize
-`&lt;b&gt;`, `&lt;i&gt;`, `&lt;em&gt;`, or `&lt;strong&lt;` HTML tags. An `_` between two
-letters or digits is literal, so `snake_case_names` aren't emphasized.
+`&lt;b&gt;`, `&lt;i&gt;`, `&lt;em&gt;`, or `&lt;strong&lt;` HTML tags, so emphasized text is shown in a color.
+
+Which `*` and `_` open and close emphasis follows
+[CommonMark's rules](https://spec.commonmark.org/0.31.2/#emphasis-and-strong-emphasis). In short: an
+opening run is followed by text and a closing run follows text (`**not strong **`), `_` doesn't work inside
+a word (`snake_case_names`) though `*` does (`un*frigging*believable`), emphasis nests (`*(*like this*)*`),
+and a `*` or `_` with no partner is shown as typed (`**foo*` is a `*` and an emphasized "foo"). An em right
+around a strong, as in `***both***` or `**_both_**`, is shown in the `strong_em` color.
+
+Emphasis stays inside a link's text or a raw HTML element if it starts there, and a `*` or `_` inside a UI
+escape sequence's data, such as the path in `|TInterface\ICONS\INV_Misc_Note_01:0|t`, is left alone.
+
+### UI escape sequences and `|`
+
+UI escape sequences in the text are passed on to the game: colors (`|cffff8000`, `|cnGREEN_FONT_COLOR:`,
+`|r`), `|T...|t` textures, `|A...|a` atlases, `|H...|h[text]|h` links, `|K...|k`, `|W...|w`, `|n`, and the
+grammar forms `|1` to `|7`. These are the sequences on the Warcraft Wiki's
+[UI escape sequences](https://warcraft.wiki.gg/wiki/UI_escape_sequences) and
+[Hyperlinks](https://warcraft.wiki.gg/wiki/Hyperlinks) pages. Any other `|` is shown as a `|`, as are `\|`
+and `||`: `a | b`, `|x`, and a `|T` with no `|t` after it on its line are all shown as typed.
+
+Nothing inside a sequence is read as Markdown. Around `*` and `_`, a color code or `|r` counts as not
+being there, so `text**|cffff0000red|r**` is strong; `|n` counts as a space, and the other sequences as
+punctuation.
+
+A `|` is left as it was typed in a link's or image's URL, in a raw HTML tag's attributes, and in a raw
+HTML block.
 
 See below under "Configuration", however.
 
