@@ -57,6 +57,12 @@ LibSimpleHTMLMarkdownShowcase = {
       { name = "Backslash escapes",
         md = "\\*not em\\* \\_not em\\_ \\# \\~\\~not struck\\~\\~ \\[not a link\\](x)",
         expect = "Every character shown as typed, without the backslashes." },
+      { name = "Nested and unmatched emphasis",
+        md = "*(*nested*)* and ***strong** in em* and **_both_**.\n\n" ..
+             "**no closing ** and **one*.",
+        expect = "(nested) all in em, then strong in the strong color with \" in em\" in the em color, " ..
+                 "then both in the mint color. Second line: \"**no closing **\" as typed, then a * and " ..
+                 "\"one\" in em." },
     } },
 
   { title = "Code",
