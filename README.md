@@ -335,7 +335,9 @@ escape sequence's data, such as the path in `|TInterface\ICONS\INV_Misc_Note_01:
 
 UI escape sequences in the text are passed on to the game: colors (`|cffff8000`, `|cnGREEN_FONT_COLOR:`,
 `|r`), `|T...|t` textures, `|A...|a` atlases, `|H...|h[text]|h` links, `|K...|k`, `|W...|w`, `|n`, and the
-grammar forms `|1` to `|4`. Any other `|` is shown as a `|`, as are `\|` and `||`: `a | b`, `|x`, and a
+grammar forms `|1` to `|7`. These are the sequences on the Warcraft Wiki's
+[UI escape sequences](https://warcraft.wiki.gg/wiki/UI_escape_sequences) and
+[Hyperlinks](https://warcraft.wiki.gg/wiki/Hyperlinks) pages. Any other `|` is shown as a `|`, as are `\|` and `||`: `a | b`, `|x`, and a
 `|T` with no `|t` after it on its line are all shown as typed.
 
 See below under "Configuration", however.

@@ -302,10 +302,13 @@ ASSERTIONS = [
     ("\u2122_foo_ a*\U0001F600* \u3002*b*\u3002 \u2116__c__", ["\u2122|cff00dd00foo|r a*\U0001F600* \u3002|cff00dd00b|r\u3002 \u2116|cff00ddddc|r"], []),
     # a | that doesn't start a UI escape sequence is shown as one, so it can't join what follows it
     ("|`code` |*em* a | b \\| c |x", ["<p>|||cff66bbbbcode|r |||cff00dd00em|r a || b || c ||x</p>"], []),
-    ("|T no end\n|t |a |k |w |H |K |5 |cff00 |cn:", ["<p>||T no end\n||t ||a ||k ||w ||H ||K ||5 ||cff00 ||cn:</p>"], []),
+    ("|T no end\n|t |a |k |w |H |K |8 |cff00 |cn:", ["<p>||T no end\n||t ||a ||k ||w ||H ||K ||8 ||cff00 ||cn:</p>"], []),
     # the sequences the game knows, and ||, are passed on
     ("|cffff8000o|r |CFFFF8000o|R |cnGREEN_FONT_COLOR:g|r |TInterface/X:0|t |A:x:0:0|a |Hitem:1|h[x]|h |Kq1|k |Wa b|w a|nb |4x:y; ||",
      ["<p>|cffff8000o|r |CFFFF8000o|R |cnGREEN_FONT_COLOR:g|r |TInterface/X:0|t |A:x:0:0|a |Hitem:1|h[x]|h |Kq1|k |Wa b|w a|nb |4x:y; ||</p>"], []),
+    # every form on https://warcraft.wiki.gg/wiki/UI_escape_sequences and /wiki/Hyperlinks
+    ("|cnIQ4:epic|r a|1b;c; |2 d |3-1(e) 2 |4f:g:h; |5 i |5^ j^ |6 K 3 |7l:x:m; |Hunit:1|hYoung Wolf|h |Hplayer:K-A:8:PARTY:|h[|cfffefefeK|r]|h",
+     ["<p>|cnIQ4:epic|r a|1b;c; |2 d |3-1(e) 2 |4f:g:h; |5 i |5^ j^ |6 K 3 |7l:x:m; |Hunit:1|hYoung Wolf|h |Hplayer:K-A:8:PARTY:|h[|cfffefefeK|r]|h</p>"], []),
     # nothing in a UI escape sequence is Markdown; the text a link shows, and what's after ||, is
     ("|Hurl:https://a.example/:x:|h[*t*]|h |TInterface/~a~/^b^:0|t", ["<p>|Hurl:https://a.example/:x:|h[|cff00dd00t|r]|h |TInterface/~a~/^b^:0|t</p>"], []),
     ("|cffff0000_red_|r", ["|cffff0000|cff00dd00red|r|r"], []),

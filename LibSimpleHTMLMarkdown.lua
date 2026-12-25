@@ -1461,12 +1461,15 @@ end
 -- A | starts a UI escape sequence, so one that doesn't start a sequence the game knows is
 -- written as ||, which shows one |: otherwise it would join whatever follows it, such as the
 -- color of emphasized text, into a broken sequence. \| is a | too. The sequences kept are colors
--- (|cAARRGGBB, |cnNAME:, |r), |n, the grammar forms |1 to |4, and these with data and an end, on
+-- (|cAARRGGBB, |cnNAME:, |r), |n, the grammar forms |1 to |7, and these with data and an end, on
 -- one line: |T...|t, |A...|a, |H...|h (and the |h after the link's text), |K...|k, and |W...|w.
 -- A sequence that's kept becomes a hash, so nothing in it is read as Markdown: not the _ in a
--- texture's path, nor the :x: in |A:x:0:0|a.
+-- texture's path, nor the :x: in |A:x:0:0|a. The grammar forms that end with a ; are kept up to
+-- it (|1A;B; |4one:many; |7one:many;), as is the ^ of |5^. The list is the one at
+-- https://warcraft.wiki.gg/wiki/UI_escape_sequences and https://warcraft.wiki.gg/wiki/Hyperlinks.
 LibMarkdown.ui_escape_ends = { T = "|t", A = "|a", H = "|h", K = "|k", W = "|w" }
-LibMarkdown.ui_escape_patterns = { "^|[cC]%x%x%x%x%x%x%x%x", "^|[cC][nN][%w_]+:", "^|[rRnNh1-4]" }
+LibMarkdown.ui_escape_patterns = { "^|[cC]%x%x%x%x%x%x%x%x", "^|[cC][nN][%w_]+:",
+   "^|[47][^;|\n]*;", "^|1[^;|\n]*;[^;|\n]*;", "^|5%^", "^|[rRnNh1-7]" }
 
 function LibMarkdown.guard_ui_escapes(self, t)
    if not t:find("|", 1, true) then return t end
