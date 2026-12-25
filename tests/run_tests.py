@@ -312,6 +312,30 @@ ASSERTIONS = [
     # nothing in a UI escape sequence is Markdown; the text a link shows, and what's after ||, is
     ("|Hurl:https://a.example/:x:|h[*t*]|h |TInterface/~a~/^b^:0|t", ["<p>|Hurl:https://a.example/:x:|h[|cff00dd00t|r]|h |TInterface/~a~/^b^:0|t</p>"], []),
     ("|cffff0000_red_|r", ["|cffff0000|cff00dd00red|r|r"], []),
+    # a color code has no width: emphasis around it is decided by the characters on its other side
+    ("text**|cffff0000red|r** **|cffff0000red|r**text a**|r |cffff0000b**",
+     ["text|cff00dddd|cffff0000red|r|r |cff00dddd|cffff0000red|r|rtext a**|r |cffff0000b**"], []),
+    # |n is a line break, so whitespace
+    ("a*|nb*", ["<p>a*|nb*</p>"], []),
+    # a quote's | are read after its blocks are: a table, code, and a color code shown as code
+    ("> | a | b |\n> |---|---|\n> | c | d |", ["|cff00dddda|r  |cff808080|||r  |cff00ddddb|r", "c  |cff808080|||r  d"], ["|| a", "---"]),
+    ("> Use `a|b` and `|cffff0000red|r` here, a | b \\| c",
+     ["Use |cff66bbbba||b|r and |cff66bbbb||cffff0000red||r|r here, a || b || c"], ["||||"]),
+    ("> ```\n> a | b\n> ```\n\n> [!TIP]\n> a | `b|c`", ["a || b", "a || |cff66bbbbb||c|r"], ["||||"]),
+    ("> - one | two\n> - |cffff0000red|r", ["one || two", "|cffff0000red|r"], ["||||", "||cff"]),
+    # the |h that starts a hash doesn't end a |H
+    ("|H|`a` |Hfoo |`b`", ["<p>||H|||cff66bbbba|r ||Hfoo |||cff66bbbbb|r</p>"], []),
+    # a url is as it was typed, with one | where there was one; the text shown has || for it
+    ("[a](http://x/?a|b) ![](Interface/a|b) https://a.example/x|y z <https://a.example/?q=a|b>",
+     ['<a href="http://x/?a|b">a</a>', '<img src="Interface/a|b"',
+      '<a href="https://a.example/x|y">https://a.example/x||y</a> z',
+      '<a href="https://a.example/?q=a|b">https://a.example/?q=a||b</a>'], []),
+    ("[a][r]\n\n[r]: http://x/?a|b", ['<a href="http://x/?a|b">a</a>'], []),
+    # < > that isn't a tag is text, with its | shown; a tag's attributes are left alone
+    ('<y | z> *em* <a href="x|y">l</a>', ['&lt;y || z> |cff00dd00em|r <a href="x|y">l</a>'], []),
+    # what a url counts as doesn't depend on how the same url was written earlier
+    ("https://a.example\n\n**Q:**<https://a.example>", ["|cff00ddddQ:|r<a"], []),
+    ("<https://a.example>\n\n**(x)**https://a.example b", ["**(x)**<a"], []),
     ("|A:_atlas_:0:0|a |TInterface/X/_a_/*b*:0|t |Hitem:1_*2*_3|h[_shown_]|h ||T*x*",
      ["|A:_atlas_:0:0|a |TInterface/X/_a_/*b*:0|t |Hitem:1_*2*_3|h[|cff00dd00shown|r]|h ||T|cff00dd00x|r"], []),
 ]
@@ -395,9 +419,18 @@ def check_unicode(lua, failures):
         if len(got) % 2 or any(a > b for a, b in zip(got[::2], got[1::2])) or any(
                 b >= a for b, a in zip(got[1::2], got[2::2])):
             failures.append("unicode: %s isn't first and last code points in ascending order" % name)
-        # another version of Python's data has other characters; the table names the one it's from
-        elif unicodedata.unidata_version == lib.unicode_version and got != ranges(categories):
-            failures.append("unicode: %s differs from Unicode %s" % (name, lib.unicode_version))
+        elif unicodedata.unidata_version == lib.unicode_version:
+            if got != ranges(categories):
+                failures.append("unicode: %s differs from Unicode %s" % (name, lib.unicode_version))
+        else:
+            # Another version of Python's data: a later one adds characters and seldom changes one's
+            # category, so every character of the table must still be in these categories, and
+            # the table must have nearly all of them.
+            ours = {cp for a, b in zip(got[::2], got[1::2]) for cp in range(a, b + 1)}
+            theirs = {cp for a, b in zip(*[iter(ranges(categories))] * 2) for cp in range(a, b + 1)}
+            if len(ours - theirs) > 20 or len(theirs - ours) > len(theirs) // 10:
+                failures.append("unicode: %s has %d characters Unicode %s doesn't, and lacks %d of its %d" % (
+                    name, len(ours - theirs), unicodedata.unidata_version, len(theirs - ours), len(theirs)))
 
 
 def check_speed(lua, failures):
@@ -413,7 +446,10 @@ def check_speed(lua, failures):
         "* then * and _": lambda n: "*a " * n + "*a_ b* " * n,
         "raw tags": lambda n: "a <b>x y</b> " * n,
         "closers in raw tags": lambda n: "*a <b>x* y</b> " * n,
-        "pipes": lambda n: "a | b |T c |cff00 " * n,
+        # each of these is slow if the search for a sequence's end starts over at every |
+        "textures with no end": lambda n: "|T a " * n,
+        "links with no end": lambda n: "|Ha |`b` " * n,
+        "color codes around emphasis": lambda n: "|r" * n + "*a* " + "|cffff0000" * n + ("*|r" * n),
     }
 
     def seconds(md):
@@ -715,6 +751,13 @@ def check_state(lua, failures):
 
     # emphasis strings that are other markers' characters aren't read as those markers
     markers = lua.eval('{ em = "~", ["/em"] = "~", strong = "^", ["/strong"] = "^" }')
+    in_link = render(lib, "[*a* **b**](u) *c*", markers)
+    if '<a href="u">~a~ ^b^</a> ~c~' not in in_link:
+        failures.append("config: em and strong strings in a link's text were read as markup: %r" % in_link)
+    shortcode = lua.eval('{ em = ":check:", ["/em"] = "" }')
+    in_link = render(lib, "[*a*](u)", shortcode)
+    if '<a href="u">:check:a</a>' not in in_link:
+        failures.append("config: an em string in a link's text was read as a shortcode: %r" % in_link)
     if "<p>~a~ ^b^</p>" not in render(lib, "*a* **b**", markers):
         failures.append("state: em and strong strings were read as markup: " + render(lib, "*a* **b**", markers))
 

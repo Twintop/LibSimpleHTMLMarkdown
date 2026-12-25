@@ -337,8 +337,15 @@ UI escape sequences in the text are passed on to the game: colors (`|cffff8000`,
 `|r`), `|T...|t` textures, `|A...|a` atlases, `|H...|h[text]|h` links, `|K...|k`, `|W...|w`, `|n`, and the
 grammar forms `|1` to `|7`. These are the sequences on the Warcraft Wiki's
 [UI escape sequences](https://warcraft.wiki.gg/wiki/UI_escape_sequences) and
-[Hyperlinks](https://warcraft.wiki.gg/wiki/Hyperlinks) pages. Any other `|` is shown as a `|`, as are `\|` and `||`: `a | b`, `|x`, and a
-`|T` with no `|t` after it on its line are all shown as typed.
+[Hyperlinks](https://warcraft.wiki.gg/wiki/Hyperlinks) pages. Any other `|` is shown as a `|`, as are `\|`
+and `||`: `a | b`, `|x`, and a `|T` with no `|t` after it on its line are all shown as typed.
+
+Nothing inside a sequence is read as Markdown. Around `*` and `_`, a color code or `|r` counts as not
+being there, so `text**|cffff0000red|r**` is strong; `|n` counts as a space, and the other sequences as
+punctuation.
+
+A `|` is left as it was typed in a link's or image's URL, in a raw HTML tag's attributes, and in a raw
+HTML block.
 
 See below under "Configuration", however.
 

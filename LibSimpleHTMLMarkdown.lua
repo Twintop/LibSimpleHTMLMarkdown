@@ -1044,7 +1044,7 @@ function LibMarkdown.blockquotes(self, lines)
       -- the quote's lines are markdown of their own, one per line, so a "> " line can hold a
       -- list or heading and consecutive lines join with a space
       local texts = {}
-      for i, line in ipairs(lines) do texts[i] = self:escape_special_chars(line.text) end
+      for i, line in ipairs(lines) do texts[i] = self:escape_special_chars(line.text, true) end
       local depth = self.quote_depth or 0
 
       -- GitHub's alerts: a quote whose first line is [!NOTE], [!TIP], [!IMPORTANT], [!WARNING],
@@ -1434,6 +1434,9 @@ function LibMarkdown.init_escape_table(self)
    -- for the emphasis rules: what each hash counts as, seen from before it and from after it
    -- (true for punctuation on both sides)
    self.escape_edges = {}
+   -- hashes for a text that's already escaped with other edges: by text and edges, and each one's text
+   self.escape_variants = {}
+   self.escape_originals = {}
    for i = 1,#self.escape_chars do
       local c = self.escape_chars:sub(i,i)
       self.escape_table[c] = self:hash_func(c)
@@ -1443,19 +1446,41 @@ end
 
 -- adds a new escape to the escape table. To the emphasis rules it counts as punctuation, which
 -- starts and ends nearly everything that's escaped (`code`, [links], :shortcodes:), unless source
--- is given: then as source's first and last characters do.
-function LibMarkdown.add_escape(self, text, source)
-   if not self.escape_table[text] then
-      local hash = self:hash_func(text)
-      self.escape_table[text] = hash
-      if source and source ~= "" then
-         self.escape_edges[hash] = { LibMarkdown.char_class(source, 1) or false,
-                                     LibMarkdown.char_class_before(source, #source) or false }
-      else
+-- is given: then as source's first and last characters do. Or class says what it counts as:
+-- "space", "punct", or "skip" for something with no width, such as a color code, which the rules
+-- look past. The same text escaped with different edges gets a hash for each, so what a url
+-- counts as doesn't depend on how it was first written in the document.
+function LibMarkdown.add_escape(self, text, source, class)
+   local edges = true
+   if class then
+      edges = class
+   elseif source and source ~= "" then
+      edges = { LibMarkdown.char_class(source, 1) or false, LibMarkdown.char_class_before(source, #source) or false }
+   end
+   if edges == true then
+      if not self.escape_table[text] then
+         local hash = self:hash_func(text)
+         self.escape_table[text] = hash
          self.escape_edges[hash] = true
       end
+      return self.escape_table[text]
    end
-   return self.escape_table[text]
+   local key = text .. "\0" .. (class or (tostring(edges[1]) .. "," .. tostring(edges[2])))
+   local hash = self.escape_variants[key]
+   if not hash then
+      hash = self:hash_func(key)
+      self.escape_variants[key] = hash
+      self.escape_originals[hash] = text
+      self.escape_edges[hash] = edges
+   end
+   return hash
+end
+
+-- A | the library doubled is a hash until the end, so a url can have it back as it was typed.
+function LibMarkdown.typed_pipes(self, s)
+   local hash = self.escape_table["||"]
+   if hash and s then s = s:gsub(hash, "|") end
+   return s
 end
 
 -- A | starts a UI escape sequence, so one that doesn't start a sequence the game knows is
@@ -1467,6 +1492,8 @@ end
 -- texture's path, nor the :x: in |A:x:0:0|a. The grammar forms that end with a ; are kept up to
 -- it (|1A;B; |4one:many; |7one:many;), as is the ^ of |5^. The list is the one at
 -- https://warcraft.wiki.gg/wiki/UI_escape_sequences and https://warcraft.wiki.gg/wiki/Hyperlinks.
+-- To the emphasis rules a color code or |r isn't there (**|cffff0000red|r** is strong, after a
+-- letter too), |n is whitespace, and the others are punctuation.
 LibMarkdown.ui_escape_ends = { T = "|t", A = "|a", H = "|h", K = "|k", W = "|w" }
 LibMarkdown.ui_escape_patterns = { "^|[cC]%x%x%x%x%x%x%x%x", "^|[cC][nN][%w_]+:",
    "^|[47][^;|\n]*;", "^|1[^;|\n]*;[^;|\n]*;", "^|5%^", "^|[rRnNh1-7]" }
@@ -1476,12 +1503,15 @@ function LibMarkdown.guard_ui_escapes(self, t)
    -- where s next is at or after from; each search starts where the last one for s ended, so
    -- text with many sequences that never end is still read once
    local known = {}
+   local hash_pattern = "^" .. self.hash.identifier .. "%d+x"
    local function next_at(s, from)
       local at = known[s]
       if at == false then return nil end
       if not at or at < from then
-         at = t:find(s, from, true) or false
-         known[s] = at
+         at = from - 1
+         -- the |h that starts a hash (|hash12x, a | before an escaped character) isn't an end
+         repeat at = t:find(s, at + 1, true) until not at or s ~= "|h" or not t:find(hash_pattern, at + 1)
+         known[s] = at or false
       end
       return at or nil
    end
@@ -1498,14 +1528,14 @@ function LibMarkdown.guard_ui_escapes(self, t)
          -- \| (a \\ is a hash by now, so this backslash isn't escaped itself)
          before, stop = before:sub(1, -2), nil
          table.insert(out, before)
-         table.insert(out, "||")
+         table.insert(out, self:add_escape("||"))
          pos = bar + 1
       else
          table.insert(out, before)
          if following == "|" then
             table.insert(out, "||")
             pos = bar + 2
-         elseif t:find("^" .. self.hash.identifier .. "%d+x", bar + 1) then
+         elseif t:find(hash_pattern, bar + 1) then
             -- a | before a code span or an escaped character, whose hash starts with a letter
          elseif close then
             stop = next_at(close, bar + 2)
@@ -1518,10 +1548,12 @@ function LibMarkdown.guard_ui_escapes(self, t)
             end
          end
          if stop then
-            table.insert(out, self:add_escape(t:sub(bar, stop)))
+            local kind = following:lower()
+            local class = ((kind == "c" or kind == "r") and "skip") or (kind == "n" and "space") or nil
+            table.insert(out, self:add_escape(t:sub(bar, stop), nil, class))
             pos = stop + 1
          elseif following ~= "|" then
-            table.insert(out, "||")
+            table.insert(out, self:add_escape("||"))
             pos = bar + 1
          end
       end
@@ -1539,19 +1571,31 @@ function LibMarkdown.encode_backslash_escapes(self, t)
    return t
 end
 
--- escape characters that should not be disturbed by markdown.
-function LibMarkdown.escape_special_chars(self, text)
+-- true if tag, a token of tokenize_html, is an <autolink>
+function LibMarkdown.is_autolink(tag)
+   return tag:find("^<https?:[^'\">%s]+>$") or tag:find("^<ftp:[^'\">%s]+>$") or
+          tag:find("^<mailto:[^'\">%s]+>$") or tag:find("^<[-.%w]+%@[-.%w]+>$")
+end
+
+-- escape characters that should not be disturbed by markdown. With early, for text whose blocks
+-- aren't parsed yet (a quote's lines), | is left for the pass over each span: a table's and
+-- a code span's | aren't known yet.
+function LibMarkdown.escape_special_chars(self, text, early)
    local tokens = LibMarkdown.tokenize_html(text)
 
    local out = ""
    for _, token in ipairs(tokens) do
       local t = token.text
       if token.type == "tag" then
+         -- <y | z> isn't a tag SimpleHTML can read or a link, so it's shown as text, with its |
+         local shown = not early and not LibMarkdown.tag_end(t, 1) and not LibMarkdown.is_autolink(t)
          -- in tags, encode * and _ so they don't conflict with their use in markdown.
          t = t:gsub("%*", self.escape_table["*"])
          t = t:gsub("%_", self.escape_table["_"])
+         if shown then t = self:guard_ui_escapes(t) end
       else
-         t = self:encode_backslash_escapes(self:guard_ui_escapes(t))
+         if not early then t = self:guard_ui_escapes(t) end
+         t = self:encode_backslash_escapes(t)
       end
       out = out .. t
    end
@@ -1565,6 +1609,7 @@ end
 function LibMarkdown.unescape_special_chars(self, t)
    local originals = {}
    for k, v in pairs(self.escape_table) do originals[v] = k end
+   for hash, original in pairs(self.escape_originals) do originals[hash] = original end
    local pattern = self.hash.identifier .. "%d+x"
    while true do
       local before = t
@@ -1712,7 +1757,7 @@ function LibMarkdown.images(self, text)
    -- and alignment can come in any order after it
    local function inline_link(alt, link)
       local inner = link:sub(2, -2):match("^%s*(.-)%s*$")
-      local url = inner:match("^<(.-)>") or inner:match("^(%S+)")
+      local url = self:typed_pipes(inner:match("^<(.-)>") or inner:match("^(%S+)"))
       local title = inner:match('%s"(.-)"') or inner:match("%s'(.-)'")
       local width, height = link:match(' (%d+)[x,./: -]+(%d+)')
       local inline = self:inline_image(url, width, height, (" " .. inner .. " "):find("%sinline%s"))
@@ -1758,8 +1803,9 @@ function LibMarkdown.anchors(self, text)
    -- lmd: simplehtml doesn't support title attributes
    local function anchor(url, label)
       -- emphasis in the link's text is matched here, between the [ and ], and any * or _ left
-      -- over is literal, so emphasis can't start outside a link and end inside it
-      label = self:emphasis_spans(label, "punct"):gsub("[%*_]", self.escape_table)
+      -- over is literal, so emphasis can't start outside a link and end inside it. The config
+      -- strings go in as hashes: the passes still to come would read them as markup.
+      label = self:emphasis_spans(label, "punct", true):gsub("[%*_]", self.escape_table)
       return self:add_escape("<a href=\"" .. self:encode_alt(url) .. "\">") ..
              self:guard_link_text(label) .. self:add_escape("</a>")
    end
@@ -1782,7 +1828,8 @@ function LibMarkdown.anchors(self, text)
    end
 
    local function inline_link(label, link)
-      local url = LibMarkdown.link_destination(link)
+      -- the url is as it was typed, with one | where there was one
+      local url = self:typed_pipes((LibMarkdown.link_destination(link)))
       return anchor(url, label:sub(2, -2))
    end
 
@@ -1796,7 +1843,8 @@ end
 function LibMarkdown.auto_links(self, text)
    -- the whole link is protected, so the bare url pass doesn't link its text again
    local function link(s)
-      return self:add_escape("<a href=\"" .. s .. "\">" .. s .. "</a>")
+      -- the text shown needs || for each |; the url is as it was typed
+      return self:add_escape("<a href=\"" .. s .. "\">" .. s:gsub("||?", "||") .. "</a>")
    end
    local function mail(s)
       s = self:unescape_special_chars(s)
@@ -1833,7 +1881,7 @@ function LibMarkdown.bare_links(self, text)
             if trimmed == url then break end
             url = trimmed
          end
-         local href = url:match("^www%.") and ("http://" .. url) or url
+         local href = self:typed_pipes(url:match("^www%.") and ("http://" .. url) or url)
          table.insert(out, s:sub(pos, start - 1))
          table.insert(out, self:add_escape('<a href="' .. href .. '">' .. url .. "</a>", url))
          pos = start + #url
@@ -2058,23 +2106,33 @@ end
 -- The class of the character that starts at pos (forward), or that ends at pos. Past either end
 -- of the text it's edge, or whitespace. A hash counts as the text it replaced did: punctuation
 -- for an escaped character, a code span, a link, a footnote reference, or a shortcode, which all
--- start and end with it, and the url's own first and last characters for a bare url.
+-- start and end with it, and the url's own first and last characters for a bare url. A hash
+-- with no width (a color code) is looked past, to the character on its other side.
 function LibMarkdown.class_at(self, text, pos, forward, edge)
-   if pos < 1 or pos > #text then return edge or "space" end
    local id = self.hash.identifier
-   local hash
-   if forward then
-      hash = text:match("^" .. id .. "%d+x", pos)
-   elseif text:byte(pos) == 120 then -- x, which ends every hash
-      hash = text:sub(math.max(1, pos - 40), pos):match(id .. "%d+x$")
+   while true do
+      if pos < 1 or pos > #text then return edge or "space" end
+      local hash
+      if forward then
+         hash = text:match("^" .. id .. "%d+x", pos)
+      elseif text:byte(pos) == 120 then -- x, which ends every hash
+         hash = text:sub(math.max(1, pos - 40), pos):match(id .. "%d+x$")
+      end
+      local edges = hash and self.escape_edges[hash]
+      if edges == "skip" then
+         pos = forward and pos + #hash or pos - #hash
+      elseif edges == true then
+         return "punct"
+      elseif type(edges) == "string" then
+         return edges
+      elseif edges then
+         return edges[forward and 1 or 2] or nil
+      elseif forward then
+         return LibMarkdown.char_class(text, pos)
+      else
+         return LibMarkdown.char_class_before(text, pos)
+      end
    end
-   if hash and self.escape_edges[hash] ~= nil then
-      local edges = self.escape_edges[hash]
-      if edges == true then return "punct" end
-      return edges[forward and 1 or 2] or nil
-   end
-   if forward then return LibMarkdown.char_class(text, pos) end
-   return LibMarkdown.char_class_before(text, pos)
 end
 
 -- raw html tags that have no closing tag
@@ -2083,7 +2141,8 @@ LibMarkdown.void_tags = { br = true, img = true, hr = true }
 -- *em*, **strong**, and the _ forms. Each matched pair becomes the em or strong config strings;
 -- an em and a strong around the same text, as in ***both*** or **_both_**, become strong_em's.
 -- edge is the class of what's around the text: whitespace, or "punct" for a link's text.
-function LibMarkdown.emphasis_spans(self, text, edge)
+-- With protect, the config strings go in as hashes.
+function LibMarkdown.emphasis_spans(self, text, edge, protect)
    if not text:find("[%*_]") then return text end
 
    -- Emphasis can't start inside a raw html element and end outside it, or the reverse: the
@@ -2227,7 +2286,8 @@ function LibMarkdown.emphasis_spans(self, text, edge)
       else
          local match = token.open or token.close
          if not match.merged then
-            table.insert(out, self.config[(token.open and "" or "/") .. match.kind])
+            local s = self.config[(token.open and "" or "/") .. match.kind]
+            table.insert(out, protect and self:add_escape(s) or s)
          end
       end
    end

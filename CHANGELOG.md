@@ -16,6 +16,9 @@ Text in the AddOn news pages the tests render is shown exactly as before; these 
 - An em right around a strong is shown in the `strong_em` color however it's typed: `**_both_**`,
   `_**both**_`, and `*__both__*`, as well as `***both***`.
 - Emphasis can't start outside a link's text and end inside it: `*[a*](url)`.
+- A closing `**` after punctuation needs a space or punctuation after it, and an opening `**` before
+  punctuation needs one before it: `**Note:**text` and `Stat**(new)**` are shown as typed (they were
+  strong). `**Note:** text` and `Stat **(new)**` are strong as before.
 - `_` works next to a link, a code span, a footnote reference, or a shortcode: `_see_[this](url)` is
   emphasized. Each of those counts as the punctuation it's typed with, so a `*` between a letter and one
   of them, as in ``a*`b`*``, is shown as typed.
@@ -26,7 +29,9 @@ Text in the AddOn news pages the tests render is shown exactly as before; these 
 - A `|` that doesn't start a UI escape sequence the game knows is shown as a `|`, as is `\|`. It used to
   reach the game as typed, where it could join what followed it into a broken sequence: the `|` in
   `|*em*` swallowed the emphasis color. Colors, textures, atlases, links, and the other sequences are
-  passed on as before (see "UI escape sequences" in the README).
+  passed on as before (see "UI escape sequences" in the README). A `|` in a URL is left as typed.
+- Nothing inside a UI escape sequence is read as Markdown, including the text between `|4` and its `;`.
+  Around `*` and `_`, a color code or `|r` counts as not being there.
 - `em`, `strong`, `del`, `mark`, `sup`, and `sub` strings that contain Markdown characters are shown as
   they are, not read as markup.
 - Text with many unmatched `*` or `_`, or many raw HTML tags, renders much faster.
