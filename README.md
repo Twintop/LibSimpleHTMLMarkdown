@@ -160,10 +160,33 @@ empty box or a check mark in place of the marker.
 | Frostbolt |   1% |
 ```
 
-`SimpleHTML` can't lay out columns, so a table is shown one row per line, with the cells
-between dim `|` separators and the header row in its own color. A table is centered or
-right-aligned when every one of its columns is. Use `\|` for a pipe inside a cell. A color code, a
+The header row is shown in its own color. Use `\|` for a pipe inside a cell. A color code, a
 texture, or another UI escape sequence with an end can be in a cell as it is.
+
+`SimpleHTML` can't lay out columns, so the library measures each cell in your frame's font and pads
+it to its column's width. For that it has to know the frame. Set the frame's fonts and width, then
+show the text with `:SetText()`, which reads them:
+
+```
+LSHM:SetText(MyFrame, text);            -- or LSHM:SetText(MyFrame, text, settings)
+```
+
+If you need the HTML itself, `LSHM:ToHTML(text, LSHM:FrameSettings(MyFrame, settings))` is the same
+HTML. Render the text again if the frame's font, width, or scale changes. The settings can also be
+given without a frame:
+
+- `table_font`: the font of the frame's `p` text, as a font object, a font object's name
+  (`"GameFontHighlight"`), or `{ file, size, flags }`.
+- `table_width`: the frame's width. Without it, a table can be any width.
+- `table_scale`: the frame's effective scale, if it isn't `UIParent`'s.
+- `table_link_format`: the frame's hyperlink format, if it adds to a link's text.
+- `table_gap`: the space between columns, 16 by default.
+- `table_rule`: the color of the line under the header row, as `"110:110:110"`, or `false` for no line.
+
+Without a font, each row is its cells between dim `|` separators (`table_sep`), and the table is
+centered or right-aligned when every one of its columns is. So is a table that's wider than
+`table_width`, has a line break or a block image in a cell, starts a list item, or is in a quote in a
+list.
 
 ```
 > A blockquote.
@@ -506,5 +529,7 @@ LibSimpleHTMLMarkdown 1.0 minor 1 starts from LibMarkdown-1.0 minor 9, the last 
   fences, shortcut references, and backslash line breaks.
 - Alerts, definition lists, highlight, superscript and subscript, and heading ids, from other
   Markdown flavors; atlases, shortcodes, and game link tooltips for WoW.
+- Tables with aligned columns, with `:SetText(frame, text, settings)` and
+  `:FrameSettings(frame, settings)`, which read what they need from the frame.
 - `:ToHTML(text, settings)` and `:New(settings)`, so an AddOn's settings don't change the
   shared config.

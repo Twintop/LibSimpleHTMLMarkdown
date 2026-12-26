@@ -9,7 +9,7 @@
 local AceGUI         = LibStub("AceGUI-3.0", true)
 if not AceGUI then return end
 local widget_type    = "SimpleHTMLMarkdown_Description"
-local widget_version = 1
+local widget_version = 2
 
 if not LibStub("LibSimpleHTMLMarkdown-1.0", true) then error("[|cffff0000AceMarkdownWidget|r] Missing LibSimpleHTMLMarkdown-1.0") end
 
@@ -404,9 +404,8 @@ local widgetMethods =
            self.html.Html = nil
            self.html:SetText()
       else self.html.Markdown = markdown
-           local html = self:GetLibSimpleHTMLMarkdown():ToHtml(markdown, self.LibSimpleHTMLMarkdownOptions)
-           self.html.Html = html
-           self.html:SetText(html)
+           local LSHM = self:GetLibSimpleHTMLMarkdown()
+           self.html.Html = LSHM:SetText(self.html, markdown, self.LibSimpleHTMLMarkdownOptions)
       end
       return self
     end,
@@ -538,7 +537,7 @@ local widgetMethods =
    function(self, width)
      self.frame:SetWidth(width)
      self.html:SetWidth(width - 25)
-     self.html:SetText(self.html.Html)
+     self:SetText(self.html.Markdown) -- tables are laid out for the width
      self.frame:SetHeight( self.html:GetContentHeight() )
    end,
 
@@ -555,6 +554,7 @@ local widgetMethods =
          self:GetHtmlStyle(style):SetFontFile(file):SetFontSize(size):SetFontFlags(flags) 
          self:ApplyHtmlStyle(tag, style)
     end
+    if self.html.Markdown then self:SetText(self.html.Markdown) end -- and for the font
    end,
 
  ["SetJustifyH"] =

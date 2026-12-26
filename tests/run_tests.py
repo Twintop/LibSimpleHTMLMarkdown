@@ -62,7 +62,29 @@ def load_lua():
     # a render error raises, instead of becoming the plain text fallback players would see
     lua.execute('LibStub("LibSimpleHTMLMarkdown-1.0").raise_errors = true')
     lua.execute(read(ROOT, "Showcase.lua"))  # stops after its cases, since CreateFrame is nil
+    lua.execute(MEASURE)
     return lua
+
+
+# Stands in for the game's text measuring, so tables with a table_font have aligned columns: every
+# character is half the font's size wide, and a texture or atlas is as wide as it says.
+MEASURE = r"""
+    GameFontHighlight = { GetFont = function() return "Fonts/TEST.TTF", 12, "" end }
+    MEASURED = 0
+    LibStub("LibSimpleHTMLMarkdown-1.0").measure_text = function(text, file, size, flags, scale)
+        MEASURED = MEASURED + 1
+        local width = 0
+        local function icon(h, w)
+            h, w = tonumber(h) or 0, tonumber(w) or 0
+            if h == 0 then width = width + size * (w == 0 and 1 or w) else width = width + (w == 0 and h or w) end
+            return ""
+        end
+        text = text:gsub("|T[^|:]*:?([%d.]*):?([%d.]*)[^|]*|t", icon):gsub("|A[^|:]*:?([%d.]*):?([%d.]*)[^|]*|a", icon)
+        text = text:gsub("|H[^|]*|h", ""):gsub("|h", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("||", "!")
+        for _ in text:gmatch("[^\128-\191]") do width = width + size / 2 end
+        return width
+    end
+"""
 
 
 def lua_list(table):
@@ -472,17 +494,20 @@ def check_speed(lua, failures):
         "quotes": lambda n: "> q\n\n" * n,
         "lists": lambda n: "- a\n- b\n\ntext\n\n" * n,
         "code spans": lambda n: "`a` " * n,
+        "aligned table": lambda n: "|a|b|\n|-|-|\n" + "|`x%d`|*y*|\n" * (n // 4),
         # each of these is slow if the search for a sequence's end starts over at every |
         "textures with no end": lambda n: "|T a " * n,
         "links with no end": lambda n: "|Ha |`b` " * n,
         "color codes around emphasis": lambda n: "|r" * n + "*a* " + "|cffff0000" * n + ("*|r" * n),
     }
 
+    grid = lua.eval(GRID)
+
     def seconds(md):
         best = None
         for attempt in range(3):
             start = time.perf_counter()
-            render(lib, md + " %d" % attempt, None)  # a new text each time, so it isn't from the cache
+            render(lib, md + " %d" % attempt, grid)  # a new text each time, so it isn't from the cache
             best = min(best or 1e9, time.perf_counter() - start)
         return best
 
@@ -644,11 +669,14 @@ def check_fuzz(lua, failures):
     render = lua.eval(
         "function(lib, s, o) local ok, r = pcall(lib.ToHTML, lib, s, o) if ok then return r end return 'ERROR: ' .. tostring(r) end")
     hard = lua.eval("{ hard_breaks = true }")
+    grid = lua.eval('{ table_font = "GameFontHighlight", table_width = 400, table_link_format = "[|H%s|h%s|h]" }')
     rng, reported = random.Random(seed), 0
     for i in range(count):
         md = fuzz_document(rng)
-        # each document with the default settings, and with hard_breaks
+        # each document with the default settings, with hard_breaks, and with aligned tables if it has any
         bad = problems(render(lib, md, None), md) + ["hard_breaks: " + p for p in problems(render(lib, md, hard), md)]
+        if "|" in md:
+            bad += ["table_font: " + p for p in problems(render(lib, md, grid), md)]
         if bad and reported < 5:
             reported += 1
             failures.append("fuzz (FUZZ_SEED=%d, document %d): %s\n    markdown: %r" % (seed, i, "; ".join(bad), md))
@@ -656,6 +684,163 @@ def check_fuzz(lua, failures):
             reported += 1
     if reported > 5:
         failures.append("fuzz: %d more documents failed" % (reported - 5))
+
+
+RULE = "|TInterface\\Buttons\\WHITE8X8:1:"
+GRID = '{ table_font = "GameFontHighlight" }'
+
+
+def check_tables(lua, failures):
+    """Tables with a font have aligned columns; ones that can't be laid out keep the separators."""
+    lib = lua.eval('(LibStub("LibSimpleHTMLMarkdown-1.0"))')
+    render = lua.eval("function(r, s, o) return r:ToHTML(s, o) end")
+    measure = lua.eval('function(s) return LibStub("LibSimpleHTMLMarkdown-1.0").measure_text(s, "f", 12, "", 1) end')
+
+    def fail(what, html):
+        failures.append("tables: %s\n    %s" % (what, html))
+
+    def lines(html):
+        """The table's lines, without the tags around it."""
+        body = re.search(r"<p>((?:(?!</p>).)*%s.*?)</p>" % re.escape(RULE), html, re.S)
+        return [line for line in body.group(1).split("<br />") if line.strip()] if body else []
+
+    def width(text):
+        return measure(re.sub(r"<[^>]*>", "", text))
+
+    # (markdown, lines before the rule, each line's (text, left edge or right edge or center))
+    md = ("| Name | Cost | Mid |\n|:-----|-----:|:---:|\n| A | 2% | x |\n| Long *name* | 1000 | wide one |\n"
+          "| ![](spell:133) i | `a\\|b` | [l](u) |\n| | 7 | |")
+    html = render(lib, md, lua.eval(GRID))
+    rows = lines(html)
+    if len(rows) != 6 or not rows[1].startswith(RULE):
+        fail("want a header, a rule, and 4 rows", html)
+    else:
+        total = width(rows[0])
+        if any(abs(width(row) - total) > 0.51 for row in rows):
+            fail("rows differ in width: %s" % [width(row) for row in rows], html)
+        # columns: 9 characters (54), 4 (24), and 8 (48), with gaps of 16
+        for row, text, start in ((0, "Name", 0), (0, "Cost", 70), (0, "Mid", 110 + 15), (2, "A", 0), (2, "2%", 82),
+                                 (2, "x", 110 + 21), (3, "1000", 70), (3, "wide one", 110), (4, "a||b", 76),
+                                 (4, "<a", 110 + 21), (5, "7", 88)):
+            at = width(rows[row][:rows[row].index(text)])
+            if abs(at - start) > 0.51:
+                fail("%r starts at %s, not %s" % (text, at, start), html)
+        if total != 158:
+            fail("the table is %s wide, not 158" % total, html)
+        if "\n" in "".join(rows) or "|||r" in html:
+            fail("a newline or separator in the grid", html)
+
+    # the table keeps its separators when it's too wide, has a line break or image, or starts an item
+    small = "| a | b |\n|---|---|\n| c | d |"  # 6 + 16 + 6 = 28 wide
+    for what, text, options, grid in (
+            ("fits exactly", small, "table_width = 28", True),
+            ("too wide", small, "table_width = 27.9", False),
+            ("too wide in a quote", "> " + small.replace("\n", "\n> "), "table_width = 28", False),
+            ("in a quote", "> " + small.replace("\n", "\n> "), "table_width = 40", True),
+            ("in an alert", "> [!NOTE]\n> " + small.replace("\n", "\n> "), "table_width = 40", True),
+            ("in a list item", "- x\n\n    " + small.replace("\n", "\n    "), "table_width = 46", True),
+            ("too wide in a list item", "- x\n\n    " + small.replace("\n", "\n    "), "table_width = 45", False),
+            ("starting a list item", "- " + small.replace("\n", "\n  ") + "\n\n  x", "", False),
+            ("in a quote in a list", "- x\n\n  > " + small.replace("\n", "\n  > "), "", False),
+            ("a line break", small.replace("d", "d<br>e"), "", False),
+            ("a || before an n", small.replace("d", "d\\|ne"), "", True),
+            ("an image", small.replace("d", "![](x.png)"), "", False),
+            ("no such font", small, 'table_font = "NoSuchFont"', False),
+            ("a font as a list", small, 'table_font = { "f", 12, "" }', True)):
+        html = render(lib, text, lua.eval('{ table_font = "GameFontHighlight", %s }' % options)
+                      if "table_font" not in options else lua.eval("{ %s }" % options))
+        if (RULE in html) != grid or ("|||r" in html) == grid:
+            fail("%s: %s aligned columns" % (what, "no" if grid else "unexpected"), html)
+        for p in problems(html, text):
+            fail("%s: %s" % (what, p), html)
+
+    # in a list or quote, every row starts at the same place
+    for text, lead in (("- x\n\n    " + small.replace("\n", "\n    "), 18), ("> " + small.replace("\n", "\n> "), 7.8),
+                       ("> - x\n>\n>     " + small.replace("\n", "\n>     "), 25.8),
+                       ("- x\n  - y\n\n      " + small.replace("\n", "\n      "), 36)):
+        html = render(lib, text, lua.eval(GRID))
+        rows = lines(html)
+        rule = next((i for i, row in enumerate(rows) if RULE in row), None)
+        if rule is None:
+            fail("%r: no aligned columns" % text, html)
+            continue
+        # SimpleHTML shows a newline as a space, so one before a row would move it, and counts here
+        starts = [width(row[:row.index(first)]) for row, first in
+                  zip(rows[rule - 1:rule + 2], ("|cff00dddda|r", RULE, "c|T"))]
+        if any(abs(start - lead) > 0.01 for start in starts):
+            fail("%r: rows start at %s, not %s" % (text, starts, lead), html)
+
+    # a frame's link format is part of a link's width, and no rule can be asked for
+    link = "| [l](u) |\n|---|"
+    html = render(lib, link, lua.eval('{ table_font = "GameFontHighlight", table_link_format = "[|H%s|h%s|h]" }'))
+    if RULE + "18:" not in html:
+        fail("the link format isn't measured", html)
+    if RULE in render(lib, small, lua.eval('{ table_font = "GameFontHighlight", table_rule = false }')):
+        fail("table_rule = false still has a rule", html)
+
+    # settings read from a frame, which the caller's settings and the renderer's own override
+    lua.execute(r"""
+        local l = LibStub("LibSimpleHTMLMarkdown-1.0")
+        SHOWN = {}
+        local frame = { GetFont = function(_, tag) return tag == "p" and "f" or nil, 12, "" end,
+            GetWidth = function() return 28 end, GetEffectiveScale = function() return 0.5 end,
+            GetHyperlinkFormat = function() return "|H%s|h%s|h" end, SetText = function(_, s) SHOWN[#SHOWN + 1] = s end }
+        local doc = "| a | b |\n|---|---|\n| c | d |"
+        SHOWN.html = l:SetText(frame, doc)
+        l:SetText(frame, doc, { table_width = 10 })
+        l:New({ table_width = 10 }):SetText(frame, doc)
+        frame.GetWidth = function() return 0 end
+        l:SetText(frame, doc)
+
+        -- a font object that changes, or a new scale, renders again; the same font doesn't
+        local font, before = { size = 12 }, nil
+        font.GetFont = function(self) return "f", self.size, "" end
+        TABLE_CACHE = {}
+        local function renders() before = MEASURED l:ToHTML(doc .. " ", { table_font = font }) return MEASURED > before end
+        TABLE_CACHE[1], TABLE_CACHE[2] = renders(), not renders()
+        font.size = 14
+        TABLE_CACHE[3] = renders()
+        UIParent = { GetEffectiveScale = function() return 0.7 end }
+        TABLE_CACHE[4] = renders()
+        UIParent = nil
+        -- text that couldn't be measured is measured again next time
+        local measure = l.measure_text
+        l.measure_text = function() return 0 end
+        font.size = 15
+        TABLE_CACHE[5] = l:ToHTML(doc, { table_font = font }):find("WHITE8X8", 1, true) == nil
+        l.measure_text = measure
+        TABLE_CACHE[6] = l:ToHTML(doc, { table_font = font }):find("WHITE8X8", 1, true) ~= nil
+    """)
+    shown = lua.globals().SHOWN
+    if [RULE in shown[i] for i in range(1, 5)] != [True, False, False, True] or shown.html != shown[1]:
+        fail("SetText didn't fit the table to the frame", [shown[i] for i in range(1, 5)])
+    if lua_list(lua.globals().TABLE_CACHE) != [True] * 6:
+        fail("the cache doesn't follow the font", lua_list(lua.globals().TABLE_CACHE))
+
+
+def check_measure_text(failures):
+    """measure_text sets its FontString up for the font and scale, and reuses it."""
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute("strmatch = string.match; strfind = string.find")
+    lua.execute(read(ROOT, "LibStub", "LibStub.lua"))
+    lua.execute(read(ROOT, "LibSimpleHTMLMarkdown.lua"))
+    got = lua.execute(r"""
+        local l, log = LibStub("LibSimpleHTMLMarkdown-1.0"), {}
+        local function note(name) return function(_, ...) log[#log + 1] = name .. table.concat({ ... }, ",") end end
+        CreateFrame = function()
+            log[#log + 1] = "create"
+            return { Hide = note("hide"), SetScale = note("scale"), CreateFontString = function()
+                return { SetFont = note("font"), SetText = note("text"), GetUnboundedStringWidth = function() return 7 end }
+            end }
+        end
+        l.measure_text("a", "f", 12, "", 0.5)
+        l.measure_text("b", "f", 12, "", 0.5)
+        local width = l.measure_text("c", "f", 12, "", 1)
+        return table.concat(log, " ") .. "=" .. width
+    """)
+    want = "create hide scale0.5 fontf,12, texta textb scale1 fontf,12, textc=7"
+    if got != want:
+        failures.append("measure_text: got %r, want %r" % (got, want))
 
 
 def check_fallback(lua, failures):
@@ -860,6 +1045,8 @@ def main():
     check_upgrade(failures)
     check_headings(lua, failures)
     check_cache(lua, failures)
+    check_tables(lua, failures)
+    check_measure_text(failures)
     check_fallback(lua, failures)
     check_game_icons(lua, failures)
     check_fuzz(lua, failures)

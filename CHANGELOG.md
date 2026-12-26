@@ -6,6 +6,17 @@ the same library code, such as for a TOC update. Each release's upload changelog
 
 ## 1.0.6
 
+Tables can have aligned columns, with left, center, and right alignment for each column and a line under
+the header row. The library measures the cells in the frame's font, so it has to know the frame:
+
+- `:SetText(frame, text, settings)` renders text and shows it in a `SimpleHTML` frame, with its tables laid
+  out for the frame's font, width, and scale. `:FrameSettings(frame, settings)` returns the settings it reads
+  from the frame, to pass to `:ToHTML()`.
+- They can also be given as settings: `table_font`, `table_width`, `table_scale`, and `table_link_format`.
+  `table_gap` and `table_rule` change how the table looks.
+- Without a font, or when a table is wider than the frame, tables are shown as before, with `|` between cells.
+- The AceGUI widget aligns tables, and renders its text again when its width or font changes.
+
 Emphasis follows [CommonMark's rules](https://spec.commonmark.org/0.31.2/#emphasis-and-strong-emphasis).
 Text in the AddOn news pages the tests render is shown exactly as before; these are the cases that change:
 

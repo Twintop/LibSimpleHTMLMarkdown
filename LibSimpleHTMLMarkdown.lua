@@ -105,7 +105,17 @@ LibMarkdown.config = {
   ['/th'              ] = '|r',
   [ 'td'              ] = '',
   ['/td'              ] = '',
-  ['table_sep'        ] = '  |cff808080|||r  ',
+  ['table_sep'        ] = '  |cff808080|||r  ', -- between cells when the columns aren't aligned
+  -- A table's columns are aligned when the library can measure its text, which needs the font it's
+  -- shown in: a font object, a font object's name, or { file, size, flags }. :SetText() and
+  -- :FrameSettings() read these four from the frame. Without a font, or when the table is wider
+  -- than table_width, each row is its cells with table_sep between them.
+  ['table_font'       ] = false,
+  ['table_width'      ] = false, -- the frame's width; false for no limit
+  ['table_scale'      ] = false, -- the frame's effective scale; false for UIParent's
+  ['table_link_format'] = false, -- the frame's hyperlink format, if it adds to a link's text
+  ['table_gap'        ] = 16,    -- the space between aligned columns
+  ['table_rule'       ] = '110:110:110', -- the color of the line under the header row; false for none
   [ 'footnote_ref'    ] = '|cff00dddd[', -- around a footnote's number, in the text and in the notes
   ['/footnote_ref'    ] = ']|r',
   [ 'footnotes'       ] = '<hr />',      -- before the notes, at the end of the document
@@ -947,6 +957,8 @@ function LibMarkdown.lists(self, array, sublist)
             local indent = string.rep(unit, depth + 1)
             local blocks = itemtext
             itemtext = blocks:gsub("</p>(%s*)<p>()", function(space, after)
+               -- an aligned table indents each of its rows itself
+               if self.grid_mark and blocks:find(self.grid_mark, after, true) == after then return nil end
                if blocks:find("^%s*<br />", after) or blocks:sub(after, after + #unit - 1) == unit then return nil end
                return "</p>" .. space .. "<p>" .. indent
             end)
@@ -1118,8 +1130,10 @@ function LibMarkdown.blockquotes(self, lines)
       if title then table.remove(texts, 1) end
 
       self.quote_depth = depth + 1
+      local in_list = self.quote_in_list
+      self.quote_in_list = in_list or (self.list_depth or 0) > 0
       local bt = self:block_transform(table.concat(texts, "\n"))
-      self.quote_depth = depth
+      self.quote_depth, self.quote_in_list = depth, in_list
 
       -- the quote is one block: a heading in it is a line in the strong color, and its
       -- paragraphs are kept apart by an empty line
@@ -1326,9 +1340,151 @@ function LibMarkdown.table_alignments(line)
    return aligns
 end
 
+-- Aligned columns. SimpleHTML can't lay out columns, but the game can measure text, so each cell
+-- is padded to its column's width with transparent textures of a width in pixels.
+
+-- returns the file, size, and flags of a table_font setting, or nil if it isn't a font
+function LibMarkdown.resolve_font(font)
+   if type(font) == "string" then font = _G[font] end
+   if type(font) ~= "table" then return nil end
+   local file, size, flags
+   if font.GetFont then file, size, flags = font:GetFont() else file, size, flags = font[1], font[2], font[3] end
+   if not file or not size or size <= 0 then return nil end
+   return file, size, flags or ""
+end
+
+-- the scale tables are measured at. Glyphs are placed on whole screen pixels, so a text's width
+-- isn't quite the same at every scale.
+function LibMarkdown.table_scale(config)
+   return config.table_scale or (UIParent and UIParent:GetEffectiveScale()) or 1
+end
+
+-- returns the width of text (with its UI escape sequences) in a font at a scale, or nil if it
+-- can't be measured, as outside the game. The tests replace this with a stand-in.
+function LibMarkdown.measure_text(text, file, size, flags, scale)
+   if not CreateFrame then return nil end
+   local measurer = LibMarkdown.measurer
+   if not measurer then
+      measurer = CreateFrame("Frame")
+      measurer:Hide()
+      measurer.text = measurer:CreateFontString()
+      LibMarkdown.measurer = measurer
+   end
+   local font = file .. "\0" .. size .. "\0" .. flags .. "\0" .. scale
+   if measurer.font ~= font then
+      measurer.font = nil
+      measurer:SetScale(scale)
+      if measurer.text:SetFont(file, size, flags) == false then return nil end
+      measurer.font = font
+   end
+   measurer.text:SetText(text)
+   return measurer.text:GetUnboundedStringWidth()
+end
+
+-- returns a rendered cell as the text the game draws, for measuring; nil if it has a line break
+-- or a block, such as an image, which a row of columns can't hold
+function LibMarkdown.drawn_text(self, html)
+   local s = self:unescape_special_chars(html)
+   if s:find("[&{]") then s = self:entities(s) end
+   s = self.escape_naked_angles(s)
+   for name in s:gmatch("</?(%a%w*)") do
+      name = name:lower()
+      if name == "br" or LibMarkdown.flow_blocks[name] or LibMarkdown.void_blocks[name] then return nil end
+   end
+   if s:gsub("||", ""):find("|n", 1, true) then return nil end
+   local format = self.config.table_link_format
+   if format then
+      s = s:gsub('<a%s[^>]*href="([^"]*)"[^>]*>(.-)</a>', function(href, text)
+         local ok, link = pcall(string.format, format, href, text)
+         return ok and link or nil
+      end)
+   end
+   s = s:gsub("<[^<>]*>", ""):gsub("&lt;", "<"):gsub("&gt;", ">"):gsub("&quot;", '"'):gsub("&amp;", "&")
+   return s
+end
+
+-- returns the width of drawn text in the table_font, or nil if it can't be measured
+function LibMarkdown.table_text_width(self, text)
+   local visible = text:gsub("|[cC]%x%x%x%x%x%x%x%x", ""):gsub("|[cC][nN][%w_]+:", ""):gsub("|[rR]", "")
+   if not visible:find("%S") then return 0 end
+   local file, size, flags = LibMarkdown.resolve_font(self.config.table_font)
+   local width = file and self.measure_text(text, file, size, flags, LibMarkdown.table_scale(self.config))
+   if width and width > 0 then return width end
+   -- the font may not have loaded yet, so this render isn't kept
+   self.measure_failed = true
+   return nil
+end
+
+-- a transparent texture width pixels wide. It's 1 high, since a height of 0 (the text's) would
+-- make the width a multiple of the height.
+local function table_spacer(width)
+   if width < 1 then return "" end
+   return "|TInterface\\Store\\ServicesAtlas:1:" .. width .. ":0:0:1024:1024:1023:1024:1023:1024|t"
+end
+
+-- returns a table's rows (lists of rendered cells, the header's first) as lines with aligned
+-- columns, or nil if they can't be measured or don't fit
+function LibMarkdown.table_grid(self, rows, aligns)
+   local config = self.config
+   if not LibMarkdown.resolve_font(config.table_font) or self.quote_in_list then return nil end
+
+   local widths, columns = {}, {}
+   for r, cells in ipairs(rows) do
+      widths[r] = {}
+      for c = 1, #aligns do
+         local drawn = self:drawn_text(cells[c])
+         local width = drawn and self:table_text_width(drawn)
+         if not width then return nil end
+         widths[r][c] = width
+         columns[c] = math.max(columns[c] or 0, math.ceil(width))
+      end
+   end
+
+   local gap = config.table_gap or 0
+   local total = gap * (#columns - 1)
+   for _, width in ipairs(columns) do total = total + width end
+
+   -- in a list item, each row starts under the item's text
+   local indent = string.rep(config.list_indent, self.list_depth or 0)
+   if config.table_width then
+      local outer = self:table_text_width(string.rep(config.blockquote_bar, self.quote_depth or 0) .. indent)
+      if not outer or total + outer > config.table_width then return nil end
+   end
+
+   local lines = {}
+   for r, cells in ipairs(rows) do
+      -- at is where the row's text has got to. Each spacer is rounded from there, so the
+      -- rounding doesn't add up along the row.
+      local out, at, left = {}, 0, 0
+      local function pad_to(x)
+         local width = math.floor(x - at + 0.5)
+         if width >= 1 then
+            out[#out + 1] = table_spacer(width)
+            at = at + width
+         end
+      end
+      for c, column in ipairs(columns) do
+         local spare = column - widths[r][c]
+         if widths[r][c] > 0 then
+            pad_to(left + ((aligns[c] == "right" and spare) or (aligns[c] == "center" and spare / 2) or 0))
+         end
+         out[#out + 1] = cells[c]
+         at, left = at + widths[r][c], left + column + gap
+      end
+      -- rows of one width stay aligned if the frame centers its text
+      pad_to(total)
+      lines[#lines + 1] = config.tr .. indent .. table.concat(out) .. config["/tr"]
+      if r == 1 and config.table_rule and total >= 1 then
+         lines[#lines + 1] = config.tr .. indent .. "|TInterface\\Buttons\\WHITE8X8:1:" .. math.floor(total + 0.5) ..
+                             ":0:0:8:8:0:8:0:8:" .. config.table_rule .. "|t" .. config["/tr"]
+      end
+   end
+   return lines
+end
+
 -- find GFM tables (a header row, a delimiter row, then rows up to a blank line) and convert
--- them to raw html. SimpleHTML can't lay out columns, so each row is a line of cells between
--- separators, and the header row is colored.
+-- them to raw html: with aligned columns if it can measure them (table_grid), or else each row a
+-- line of cells between separators. The header row is colored.
 function LibMarkdown.tables(self, lines)
    local i = 1
    while i < #lines do
@@ -1344,7 +1500,7 @@ function LibMarkdown.tables(self, lines)
             for c = 1, #head do
                out[c] = self.config[open] .. self:span_transform(cells[c] or "") .. self.config[close]
             end
-            return self.config.tr .. table.concat(out, self.config.table_sep) .. self.config["/tr"]
+            return out
          end
 
          local rows = { row(head, "th", "/th") }
@@ -1352,12 +1508,27 @@ function LibMarkdown.tables(self, lines)
             table.insert(rows, row(LibMarkdown.split_table_row(lines[r].line), "td", "/td"))
          end
 
-         local align = aligns[1]
-         for c = 2, #aligns do if aligns[c] ~= align then align = false end end
-         local open = self.config.table
-         if align then open = open:gsub("^<p>", '<p align="' .. align .. '">') end
+         -- a table that starts a list item has the item's marker on its first line
+         local after_marker = (self.list_depth or 0) > 0
+         for k = 1, i - 1 do after_marker = after_marker and lines[k].type == "blank" end
 
-         local text = open .. "\n" .. table.concat(rows, "\n") .. "\n" .. self.config["/table"]
+         local text
+         local grid = not after_marker and self:table_grid(rows, aligns)
+         if grid then
+            -- SimpleHTML shows a newline as a space, which would shift a row, so there are none
+            -- in the grid, and the mark takes out any that end up before it
+            self.grid_mark = self.grid_mark or self:hash_func("\0grid")
+            text = self.config.table .. self.grid_mark .. table.concat(grid) .. self.config["/table"]
+         else
+            for r, cells in ipairs(rows) do
+               rows[r] = self.config.tr .. table.concat(cells, self.config.table_sep) .. self.config["/tr"]
+            end
+            local align = aligns[1]
+            for c = 2, #aligns do if aligns[c] ~= align then align = false end end
+            local open = self.config.table
+            if align then open = open:gsub("^<p>", '<p align="' .. align .. '">') end
+            text = open .. "\n" .. table.concat(rows, "\n") .. "\n" .. self.config["/table"]
+         end
          lines = LibMarkdown.splice(lines, i, stop, { { line = text, type = "raw", html = text } })
       end
       i = i + 1
@@ -1575,8 +1746,9 @@ function LibMarkdown.init_escape_table(self)
    -- for the emphasis rules: what each hash counts as, seen from before it and from after it
    -- (true for punctuation on both sides)
    self.escape_edges = {}
-   -- hashes for a text that's already escaped with other edges: by text and edges, and each one's text
+   -- hashes for a text that's already escaped with other edges, by text and edges
    self.escape_variants = {}
+   -- the text each hash stands for
    self.escape_originals = {}
    -- the hashes that stand for an <img>
    self.image_hashes = {}
@@ -1584,6 +1756,7 @@ function LibMarkdown.init_escape_table(self)
       local c = self.escape_chars:sub(i,i)
       self.escape_table[c] = self:hash_func(c)
       self.escape_edges[self.escape_table[c]] = true
+      self.escape_originals[self.escape_table[c]] = c
    end
 end
 
@@ -1604,6 +1777,7 @@ function LibMarkdown.add_escape(self, text, source, class)
       if not self.escape_table[text] then
          local hash = self:hash_func(text)
          self.escape_table[text] = hash
+         self.escape_originals[hash] = text
          self.escape_edges[hash] = true
          if text:find("^<img") then self.image_hashes[hash] = true end
       end
@@ -1748,9 +1922,7 @@ end
 -- them all and looks each up (rather than one pass over the text per escape). An escape can hold
 -- others, so passes repeat until the text stops changing. Hashes that aren't escapes are kept.
 function LibMarkdown.unescape_special_chars(self, t)
-   local originals = {}
-   for k, v in pairs(self.escape_table) do originals[v] = k end
-   for hash, original in pairs(self.escape_originals) do originals[hash] = original end
+   local originals = self.escape_originals
    local pattern = self.hash.identifier .. "%d+x"
    while true do
       local before = t
@@ -2736,6 +2908,9 @@ function LibMarkdown.markdown(self, text)
    self.fence = nil
    self.list_depth = 0
    self.quote_depth = 0
+   self.quote_in_list = false
+   self.grid_mark = nil
+   self.measure_failed = false
 
    text = self:cleanup(text)
    text = self:protect(text)
@@ -2748,6 +2923,7 @@ function LibMarkdown.markdown(self, text)
    text = self:entities(text)
    text = self.escape_naked_angles(text) -- raw html blocks skip the span transforms
    text = self.flatten_blocks(text)
+   if self.grid_mark then text = text:gsub("%s*" .. self.grid_mark, "") end
    text = self.last_minute_lmd_fixes(text) -- LMD: added
    return text
 end
@@ -2782,7 +2958,16 @@ local function config_signature(config)
    add(LibMarkdown.config)
    for i, k in ipairs(keys) do keys[i] = tostring(k) end
    table.sort(keys)
-   for i, k in ipairs(keys) do keys[i] = k .. "=" .. tostring(config[k]) end
+   for i, k in ipairs(keys) do
+      local value = tostring(config[k])
+      -- what the font and scale are now: a font object can change, and a { file, size, flags }
+      -- table can be a new one each time
+      if k == "table_font" then
+         local file, size, flags = LibMarkdown.resolve_font(config[k])
+         value = file and (file .. ":" .. size .. ":" .. flags .. ":" .. LibMarkdown.table_scale(config)) or ""
+      end
+      keys[i] = k .. "=" .. value
+   end
    return table.concat(keys, "\1")
 end
 
@@ -2795,6 +2980,7 @@ function LibMarkdown.cached_markdown(self, text)
    local html = LibMarkdown.render_cache[key]
    if not html then
       html = self:markdown(text)
+      if self.measure_failed then return html end
       if LibMarkdown.render_cache_count >= LibMarkdown.render_cache_limit then
          LibMarkdown.render_cache, LibMarkdown.render_cache_count = {}, 0
       end
@@ -2840,6 +3026,38 @@ function LibMarkdown.ToHTML(self, param, options)
 
      return self.config.html .. self.config.body .. self:safe_markdown(text) .. self.config["/body"] .. self.config["/html"]
   end
+
+-- returns settings for text shown in frame, a SimpleHTML: what tables need to align their columns,
+-- read from the frame (its p font, width, scale, and hyperlink format), then the settings given.
+-- A value the renderer's own config has is kept. Set the frame's fonts and width first, and render
+-- the text again if they change.
+function LibMarkdown.FrameSettings(self, frame, settings)
+   local out = {}
+   local function read(key, method, ...)
+      if self.config[key] or not frame[method] then return end
+      local ok, value, size, flags = pcall(frame[method], frame, ...)
+      if not ok or not value then return end
+      if key == "table_font" then
+         out[key] = { value, size, flags }
+      elseif value ~= 0 then -- a frame that isn't laid out yet has no width
+         out[key] = value
+      end
+   end
+   read("table_font", "GetFont", "p")
+   read("table_width", "GetWidth")
+   read("table_scale", "GetEffectiveScale")
+   read("table_link_format", "GetHyperlinkFormat")
+   for k, v in pairs(settings or {}) do out[k] = v end
+   return out
+end
+
+-- renders text and shows it in frame, a SimpleHTML, with its tables fitted to the frame. Returns
+-- the html.
+function LibMarkdown.SetText(self, frame, text, settings)
+   local html = self:ToHTML(text, self:FrameSettings(frame, settings))
+   frame:SetText(html)
+   return html
+end
 
 -- Renders text; if that fails, reports the error through WoW's error handler (so BugSack and the
 -- like catch it) and returns the text as plain paragraphs instead, so a bug here can't break the
