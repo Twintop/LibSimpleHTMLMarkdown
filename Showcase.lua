@@ -10,6 +10,9 @@
 
 local LSHM = LibStub("LibSimpleHTMLMarkdown-1.0")
 
+-- the font and width of the frame below, so the tests lay these tables out too
+local TABLE = { table_font = "GameFontHighlight", table_width = 660 }
+
 LibSimpleHTMLMarkdownShowcase = {
   { title = "Headings",
     cases = {
@@ -171,11 +174,35 @@ LibSimpleHTMLMarkdownShowcase = {
       { name = "Table",
         md = "| Spell | Cost | Notes |\n|-------|-----:|-------|\n| Fireball | 2% | **hot** |\n" ..
              "| Frostbolt | 1% | `a|b` |\n| Escaped \\| pipe | | |",
-        expect = "A header row in the header color, then three rows with cells between dim | separators. " ..
+        options = TABLE,
+        expect = "A header row in the header color, a thin gray line as wide as the table, then three rows. " ..
+                 "Spell and Notes have straight left edges, and Cost a straight right edge. " ..
                  "The code shows a|b, and \"Escaped | pipe\" keeps its pipe." },
-      { name = "Centered table",
+      { name = "Column alignment",
+        md = "| Left | Center | Right |\n|:-----|:------:|------:|\n| iiiiiiiiii | WWWWWWWWWW | 1 |\n" ..
+             "| WWWWWWWWWW | iiiiiiiiii | 1,000,000 |\n| . | . | . |\n| a longer cell in this row | mmm | 10.5% |",
+        options = TABLE,
+        expect = "Three columns: straight left edges, centered cells, and straight right edges, " ..
+                 "however wide or narrow the letters are. The line ends where the last column does." },
+      { name = "Icons and links in a table",
+        md = "| Icon | Text | After |\n|------|------|-------|\n| ![](spell:133) Fireball | **strong** *em* | x |\n" ..
+             "| ![](spell:116 24x24) | `code` | x |\n| :check: :x: | [link](spell:133) | x |\n" ..
+             "| |cffff8000color|r {star} | &lt;b&gt; &amp; H~2~O | x |",
+        options = TABLE,
+        expect = "The Text and After columns have straight left edges, past icons, colors, code, and a link." },
+      { name = "Tables in a quote and a list",
+        md = "> | Name | Cost |\n> |------|-----:|\n> | A | 1 |\n> | Longer | 100 |\n\n- Item\n\n" ..
+             "    | Name | Cost |\n    |------|-----:|\n    | A | 1 |\n    | Longer | 100 |",
+        options = TABLE,
+        expect = "An aligned table with a quote bar on each line, then one indented under a list item." },
+      { name = "Table too wide for the frame",
+        md = "| Name | Notes |\n|------|-------|\n| A | " .. ("a long note that goes on " ):rep(8) .. "|\n| B | short |",
+        options = TABLE,
+        expect = "The columns aren't aligned: cells are between dim | separators, and the long row wraps." },
+      { name = "Table without a font",
         md = "| Left | Right |\n|:----:|:-----:|\n| a | b |",
-        expect = "Both rows centered, since every column is." },
+        options = { table_font = false },
+        expect = "Cells between dim | separators, with both rows centered, since every column is." },
     } },
 
   { title = "HTML, entities, and icons",
@@ -285,7 +312,7 @@ local function body(html)
   return (html:gsub("^%s*<html>%s*<body>", ""):gsub("</body>%s*</html>%s*$", ""))
 end
 
-local function render_page(index)
+local function render_page(index, html)
   local section = LibSimpleHTMLMarkdownShowcase[index]
   local parts = { "<html><body>" }
   for _, case in ipairs(section.cases) do
@@ -293,7 +320,7 @@ local function render_page(index)
     table.insert(parts, literal(case.md, "|cff9d9d9d"))
     table.insert(parts, literal("Expect: " .. case.expect, "|cffffd100"))
     table.insert(parts, "<br/>")
-    table.insert(parts, body(LSHM:ToHTML(case.md, case.options)))
+    table.insert(parts, body(LSHM:ToHTML(case.md, LSHM:FrameSettings(html, case.options))))
     table.insert(parts, "<br/><hr/><br/>")
   end
   table.insert(parts, "</body></html>")
@@ -348,7 +375,7 @@ function frame:ShowPage(index)
   self.page = (index - 1) % count + 1
   self.title:SetFormattedText("LibSimpleHTMLMarkdown minor %d, page %d of %d: %s", LSHM.minor or 0,
                               self.page, count, LibSimpleHTMLMarkdownShowcase[self.page].title)
-  self.html:SetText(render_page(self.page))
+  self.html:SetText(render_page(self.page, self.html))
   self.html:SetHeight(math.max(self.html:GetContentHeight() or 0, 1))
   self.scroll:SetVerticalScroll(0)
 end
